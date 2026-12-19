@@ -36,6 +36,7 @@ import com.piscine.timer.data.sync.WearSyncManager
 import com.piscine.timer.domain.StrokeCounter
 import com.piscine.timer.domain.model.PoolLength
 import com.piscine.timer.domain.model.SessionState
+import com.piscine.timer.presentation.screens.BoutonSetupScreen
 import com.piscine.timer.presentation.screens.CustomLengthScreen
 import com.piscine.timer.presentation.screens.HistoryScreen
 import com.piscine.timer.presentation.screens.ReadyScreen
@@ -76,6 +77,7 @@ object Routes {
     const val SETTINGS      = "settings"
     const val CUSTOM_LENGTH = "custom_length"
     const val HISTORY       = "history"
+    const val BOUTON_SETUP  = "bouton_setup"
 }
 
 /**
@@ -425,8 +427,15 @@ class MainActivity : FragmentActivity(), AmbientModeSupport.AmbientCallbackProvi
                 // l'impression que la séance a été perdue.
                 val startDest = remember {
                     val etat = sessionManager.session.value.state
-                    if (etat == SessionState.RUNNING || etat == SessionState.PAUSED)
-                        Routes.SWIMMING else Routes.READY
+                    when {
+                        etat == SessionState.RUNNING || etat == SessionState.PAUSED ->
+                            Routes.SWIMMING
+                        // Au tout premier lancement : expliquer le réglage du
+                        // bouton avant tout. Sans lui, la pause et l'arrêt
+                        // semblent cassés et l'app paraît inutilisable.
+                        !prefs.boutonExplique -> Routes.BOUTON_SETUP
+                        else -> Routes.READY
+                    }
                 }
 
                 SwipeDismissableNavHost(
@@ -435,6 +444,26 @@ class MainActivity : FragmentActivity(), AmbientModeSupport.AmbientCallbackProvi
                     userSwipeEnabled = session.state != SessionState.RUNNING &&
                                        session.state != SessionState.PAUSED
                 ) {
+
+                    // ── Réglage du bouton ─────────────────────────────────────
+                    composable(Routes.BOUTON_SETUP) {
+                        val premier = !prefs.boutonExplique
+                        BoutonSetupScreen(
+                            premierLancement = premier,
+                            onCompris = {
+                                prefs.setBoutonExplique(true)
+                                if (premier) {
+                                    // Premier lancement : on remplace l'écran,
+                                    // il ne doit pas rester dans la pile.
+                                    navController.navigate(Routes.READY) {
+                                        popUpTo(Routes.BOUTON_SETUP) { inclusive = true }
+                                    }
+                                } else {
+                                    navController.popBackStack()
+                                }
+                            }
+                        )
+                    }
 
                     // ── Accueil ───────────────────────────────────────────────
                     composable(Routes.READY) {
@@ -520,8 +549,9 @@ class MainActivity : FragmentActivity(), AmbientModeSupport.AmbientCallbackProvi
                     // ── Paramètres ────────────────────────────────────────────
                     composable(Routes.SETTINGS) {
                         SettingsScreen(
-                            prefs  = prefs,
-                            onBack = { navController.popBackStack() }
+                            prefs    = prefs,
+                            onBack   = { navController.popBackStack() },
+                            onBouton = { navController.navigate(Routes.BOUTON_SETUP) }
                         )
                     }
 

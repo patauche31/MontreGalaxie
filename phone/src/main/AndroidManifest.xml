@@ -1,7 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Pas de permission INTERNET : l'application ne fait aucun appel réseau.
+         Les séances arrivent de la montre par le Wearable Data Layer, qui
+         passe par Bluetooth et par Google Play Services, sans accès Internet
+         de notre part. Retirée le 19/12/2026 : elle était déclarée sans être
+         utilisée, ce qui aurait fallu justifier au formulaire de
+         confidentialité de Google Play. -->
     <uses-permission android:name="android.permission.WAKE_LOCK"/>
 
     <application

@@ -79,7 +79,22 @@ class PreferencesManager(context: Context) {
         prefs.edit().putBoolean(KEY_RESYNC_COMPLET, fait).apply()
     }
 
+    // ── Explication du réglage du bouton ────────────────────────────────────
+    /**
+     * Faux tant que l'utilisateur n'a pas vu l'écran expliquant qu'il faut
+     * basculer le bouton du bas sur « Accéder à l'écran précédent ». Sans ce
+     * réglage, le système l'affecte aux applis récentes et l'application ne le
+     * reçoit jamais : la pause et l'arrêt paraissent cassés.
+     */
+    val boutonExplique: Boolean
+        get() = prefs.getBoolean(KEY_BOUTON_EXPLIQUE, false)
+
+    fun setBoutonExplique(vu: Boolean) {
+        prefs.edit().putBoolean(KEY_BOUTON_EXPLIQUE, vu).apply()
+    }
+
     companion object {
+        private const val KEY_BOUTON_EXPLIQUE = "bouton_explique"
         private const val KEY_MEDIANE        = "mediane_longueur_"
         private const val KEY_VIBRATION      = "vibration_enabled"
         private const val KEY_AUTO_DETECT    = "auto_detect_enabled"

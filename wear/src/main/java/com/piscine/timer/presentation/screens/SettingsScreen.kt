@@ -22,7 +22,8 @@ import com.piscine.timer.presentation.theme.Teal200
 @Composable
 fun SettingsScreen(
     prefs: PreferencesManager,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onBouton: () -> Unit = {}
 ) {
     val vibration   by prefs.vibrationEnabled.collectAsState()
     val autoDetect  by prefs.autoDetectEnabled.collectAsState()
@@ -130,6 +131,23 @@ fun SettingsScreen(
                     toggleControl = {
                         Switch(checked = debugLog,
                             modifier = Modifier.size(width = 32.dp, height = 18.dp))
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+
+            // ── Rappel du réglage du bouton ───────────────────────────────────
+            item {
+                Chip(
+                    onClick = onBouton,
+                    colors  = ChipDefaults.secondaryChipColors(),
+                    label   = {
+                        Text("Réglage du bouton", fontSize = 14.sp,
+                            color = MaterialTheme.colors.onSurface)
+                    },
+                    secondaryLabel = {
+                        Text("Pause et arrêt de séance", fontSize = 11.sp,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f))
                     },
                     modifier = Modifier.fillMaxWidth()
                 )
