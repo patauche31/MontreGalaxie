@@ -88,17 +88,17 @@ permanent sur le cadran et se termine avec la séance.
 - **La montre tourne en build debug.** Passer en release impose une
   désinstallation, donc la perte de l'historique local. À faire seulement
   après avoir vérifié que le téléphone a bien reçu toutes les séances.
-- **Le module téléphone déclare la permission INTERNET sans l'utiliser.**
-  Aucun appel réseau dans le code, aucune bibliothèque ne l'exige : elle
-  vient uniquement de son manifeste. La retirer simplifierait le formulaire
-  de confidentialité.
 - **Le comptage de coups de bras est inactif** (valeurs à zéro en base).
   L'interface le masque correctement, et la fiche n'en parle pas.
-- **Le bouton du bas n'est pas transmis à l'application par défaut** sur les
-  Galaxy Watch : le système l'affecte à « Voir applis récentes ». Il faut le
-  basculer sur « Accéder à l'écran précédent » dans Paramètres → Fonctions
-  avancées → Personnaliser les touches. La description promet pourtant que
-  « le bouton physique suffit ». Tant qu'un écran d'accueil n'explique pas ce
-  réglage, un nouvel utilisateur croira que la pause et l'arrêt ne marchent
-  pas — c'est le genre de malentendu qui vaut une mauvaise note. À traiter
-  avant publication, soit dans l'application, soit en nuançant ce passage.
+
+## Points réglés le 19/12/2026
+
+- ~~Permission INTERNET déclarée sans usage côté téléphone~~ — retirée.
+  Vérifié : absente du manifeste fusionné, absente de l'application
+  installée, et la synchronisation des séances fonctionne toujours
+  (10 déposées par la montre, 10 reçues par le téléphone). Le formulaire de
+  confidentialité peut donc déclarer qu'aucune donnée n'est transmise.
+- ~~Le bouton du bas n'est pas transmis à l'application par défaut~~ — un
+  écran d'explication s'affiche désormais au premier lancement et détaille
+  le chemin du réglage, étape par étape. Il reste consultable à tout moment
+  depuis Paramètres → Réglage du bouton.
