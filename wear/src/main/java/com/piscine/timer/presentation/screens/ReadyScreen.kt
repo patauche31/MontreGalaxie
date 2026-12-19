@@ -32,7 +32,10 @@ fun ReadyScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp)
-                    .padding(bottom = 56.dp),
+                    // Le titre se superposait à l'heure affichée par le TimeText
+                    // du Scaffold (constaté le 19/12/2026 en préparant les
+                    // captures d'écran). On réserve la bande du haut.
+                    .padding(top = 22.dp, bottom = 58.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
