@@ -1,13 +1,18 @@
 package com.piscine.timer.presentation
 
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import android.os.VibrationEffect
+import android.os.Vibrator
 import android.util.Log
 import android.view.KeyEvent
 import android.view.WindowManager
-import androidx.activity.ComponentActivity
-import androidx.activity.OnBackPressedCallback
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.core.app.ActivityCompat
 import com.piscine.timer.PiscineTimerApp
 import com.piscine.timer.service.SwimTimerService
 import androidx.compose.runtime.LaunchedEffect
@@ -16,9 +21,12 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.core.content.ContextCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
+import androidx.fragment.app.FragmentActivity
 import androidx.navigation.NavHostController
+import androidx.wear.ambient.AmbientModeSupport
 import androidx.wear.compose.navigation.SwipeDismissableNavHost
 import androidx.wear.compose.navigation.composable
 import androidx.wear.compose.navigation.rememberSwipeDismissableNavController
@@ -42,6 +50,25 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 // ── Routes de navigation ──────────────────────────────────────────────────────
+/** Délai maxi entre deux appuis pour valider un double appui (ms) */
+private const val DOUBLE_APPUI_MS = 1_300L
+
+/** En deçà, c'est le même appui remonté deux fois → ignoré (ms) */
+private const val ANTI_REBOND_MS = 250L
+
+/** Code de requête de permission — doit tenir sur 16 bits (FragmentActivity) */
+private const val CODE_RECONNAISSANCE_ACTIVITE = 1001
+
+/** Séances redéposées pour le téléphone à chaque lancement (régime courant) */
+private const val RESYNC_FENETRE = 10
+
+/**
+ * Séances redéposées une seule fois, au premier lancement après la mise à jour.
+ * Large à dessein : il s'agit de rapatrier un historique entier. 82 séances
+ * début décembre 2026, quelques centaines d'octets chacune.
+ */
+private const val RESYNC_HISTORIQUE_COMPLET = 1000
+
 object Routes {
     const val READY         = "ready"
     const val SWIMMING      = "swimming"
@@ -51,7 +78,13 @@ object Routes {
     const val HISTORY       = "history"
 }
 
-class MainActivity : ComponentActivity() {
+/**
+ * FragmentActivity (et non ComponentActivity) : AmbientModeSupport.attach()
+ * l'exige. C'est la seule API qui expose setAutoResumeEnabled(), indispensable
+ * pour que l'app reste affichée en ambient au-delà des 60 s du réglage système
+ * wear_activity_auto_resume_timeout_ms (sinon retour automatique au cadran).
+ */
+class MainActivity : FragmentActivity(), AmbientModeSupport.AmbientCallbackProvider {
 
     private lateinit var navController : NavHostController
     private lateinit var sessionRepository: SessionRepository
@@ -59,23 +92,183 @@ class MainActivity : ComponentActivity() {
     private var strokeCounter : StrokeCounter? = null
     private var spmCollectJob : Job?           = null
 
+    /** Instant du dernier appui bouton — sert à détecter le double appui */
+    private var dernierAppuiMs = 0L
+
+    /**
+     * ACTIVITY_RECOGNITION — prérequis du type de service en premier plan
+     * « health » (voir AndroidManifest). Demandée une seule fois au lancement,
+     * à sec, jamais au bord du bassin. Un refus ne bloque pas la séance : le
+     * service tourne alors sans premier plan, seul l'indicateur sur le cadran
+     * est perdu.
+     *
+     * ⚠️ On utilise ActivityCompat.requestPermissions et NON l'API Activity
+     * Result (registerForActivityResult) : celle-ci tire un code de requête
+     * aléatoire sur 32 bits, que la FragmentActivity de cette version rejette
+     * (« Can only use lower 16 bits for requestCode »), ce qui faisait planter
+     * l'app au lancement — constaté le 19/12/2026.
+     */
+    private fun demanderReconnaissanceActivite() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val deja = ContextCompat.checkSelfPermission(
+            this, android.Manifest.permission.ACTIVITY_RECOGNITION
+        ) == PackageManager.PERMISSION_GRANTED
+        if (deja) return
+        ActivityCompat.requestPermissions(
+            this,
+            arrayOf(android.Manifest.permission.ACTIVITY_RECOGNITION),
+            CODE_RECONNAISSANCE_ACTIVITE
+        )
+    }
+
+    override fun onRequestPermissionsResult(
+        requestCode: Int,
+        permissions: Array<out String>,
+        grantResults: IntArray
+    ) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode == CODE_RECONNAISSANCE_ACTIVITE) {
+            val accordee = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            Log.d("MainActivity", "ACTIVITY_RECOGNITION accordée = $accordee")
+        }
+    }
+
+    // ── Mode ambient (always-on, comme Samsung Health) ────────────────────────
+    /** True quand l'écran passe en mode ambient (poignet baissé, eau…) */
+    private val _isAmbient = MutableStateFlow(false)
+
+    /** Incrémenté à chaque rafraîchissement ambient (1×/minute) pour forcer la recomposition */
+    private val _ambientTick = MutableStateFlow(0L)
+
+    private lateinit var ambientController: AmbientModeSupport.AmbientController
+
+    private val ambientCallback = object : AmbientModeSupport.AmbientCallback() {
+        override fun onEnterAmbient(ambientDetails: Bundle?) {
+            Log.d("MainActivity", "→ mode AMBIENT (écran reste allumé, assombri)")
+            _isAmbient.value = true
+        }
+
+        override fun onUpdateAmbient() {
+            // Appelé ~1×/minute par le système en ambient
+            _ambientTick.value = System.currentTimeMillis()
+        }
+
+        override fun onExitAmbient() {
+            Log.d("MainActivity", "→ mode ACTIF (plein éclat)")
+            _isAmbient.value = false
+        }
+    }
+
+    override fun getAmbientCallback(): AmbientModeSupport.AmbientCallback = ambientCallback
+
     /** SPM courant partagé vers Compose */
     private val _currentSpm   = MutableStateFlow(0f)
     /** Style de nage détecté */
     private val _swimStyle    = MutableStateFlow(com.piscine.timer.domain.model.SwimStyle.INCONNU)
+
+    /**
+     * Termine la session : longueur finale, sauvegarde Room, sync téléphone, récap.
+     *
+     * ⚠️ L'instantané est pris APRÈS finish() : c'est finish() qui ajoute la
+     * dernière longueur (le dernier mur ne produit pas de virage). Le capturer
+     * avant ferait perdre cette longueur dans l'historique.
+     */
+    private fun finishSession() {
+        if (com.piscine.timer.domain.SessionFinisher.finish(this) &&
+            ::navController.isInitialized) {
+            navController.navigate(Routes.SUMMARY)
+        }
+    }
+
+    /**
+     * Bouton physique du bas — SEULE commande pendant une séance.
+     *
+     * L'écran est totalement verrouillé en nage ET en pause : mouillé, il
+     * déclenche n'importe quoi (séance du 08/08/2026 : pauses intempestives,
+     * séance réinitialisée en plein milieu, 3 séances terminées à 0 longueur).
+     *
+     *   Appui simple : NAGE → pause  |  PAUSE → reprise
+     *   DOUBLE appui : termine la séance
+     *
+     * ⚠️ Pas d'appui long : le système le capte avant l'app pour lancer
+     * Samsung Pay (constaté le 09/08/2026 — impossible de quitter la séance).
+     * Le double appui n'est mappé sur aucune action système.
+     */
+    private fun onPhysicalButton(): Boolean {
+        val app   = application as PiscineTimerApp
+        val state = app.sessionManager.session.value.state
+        if (state != SessionState.RUNNING && state != SessionState.PAUSED) return false
+
+        val nowMs = System.currentTimeMillis()
+        val ecart = nowMs - dernierAppuiMs
+
+        // Anti-rebond : deux remontées du même appui physique (chemins multiples,
+        // répétition clavier) arrivent à quelques ms d'intervalle → on ignore.
+        if (ecart < ANTI_REBOND_MS) return true
+
+        if (ecart <= DOUBLE_APPUI_MS) {
+            // Deuxième appui rapproché → arrêt (le premier a déjà mis en pause)
+            dernierAppuiMs = 0L
+            Log.d("MainActivity", "Double appui = ARRÊT séance")
+            vibrer(longArrayOf(0, 700))
+            finishSession()
+            return true
+        }
+        dernierAppuiMs = nowMs
+
+        return when (state) {
+            SessionState.RUNNING -> {
+                Log.d("MainActivity", "Bouton bas = PAUSE")
+                vibrer(longArrayOf(0, 400, 150, 400))
+                app.sessionManager.togglePause()
+                true
+            }
+            SessionState.PAUSED -> {
+                Log.d("MainActivity", "Bouton bas = REPRISE")
+                vibrer(longArrayOf(0, 200))
+                app.sessionManager.togglePause()
+                true
+            }
+            else -> false
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrer(motif: LongArray) {
+        val vib = getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
+        vib.vibrate(VibrationEffect.createWaveform(motif, IntArray(motif.size) { i ->
+            if (i % 2 == 0) 0 else 255
+        }, -1))
+    }
 
     /** Enregistre un lap en incluant le nombre de coups depuis le dernier lap */
     private fun recordLapWithStrokes() {
         val app = application as PiscineTimerApp
         val strokes = strokeCounter?.getAndResetCount() ?: 0
         app.sessionManager.recordLap(strokes)
+        // Resynchronise le LapDetector (service) pour éviter un double-comptage
+        startService(Intent(this, com.piscine.timer.service.SwimTimerService::class.java).apply {
+            action = com.piscine.timer.service.SwimTimerService.ACTION_MANUAL_LAP
+        })
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
-        // Écran toujours allumé tant que l'app est au premier plan
-        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // ⚠️ PAS de FLAG_KEEP_SCREEN_ON ici : il empêche la bascule en mode ambient.
+        // C'est AmbientLifecycleObserver (plus bas) qui garde l'écran allumé en
+        // permanence — plein éclat poignet levé, assombri poignet baissé.
+
+        // Mode ambient : l'app reste affichée en permanence (comme Samsung Health)
+        // au lieu que l'écran s'éteigne quand le poignet est baissé / sous l'eau.
+        ambientController = AmbientModeSupport.attach(this)
+        // Sans ça, Wear OS revient au cadran après wear_activity_auto_resume_timeout_ms
+        // (60 s sur cette montre) et les données de nage disparaissent de l'écran.
+        ambientController.setAutoResumeEnabled(true)
+
+        // Demandée au lancement, à sec : jamais de boîte de dialogue à gérer
+        // avec les doigts mouillés au bord du bassin.
+        demanderReconnaissanceActivite()
 
         val app = application as PiscineTimerApp
         val sessionManager = app.sessionManager
@@ -84,23 +277,31 @@ class MainActivity : ComponentActivity() {
         val db = SwimDatabase.getInstance(applicationContext)
         sessionRepository = SessionRepository(db.sessionDao())
 
-        // ── Bouton Back pendant la nage = compter une longueur ────────────────
-        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
-            override fun handleOnBackPressed() {
-                val state = sessionManager.session.value.state
-                if (state == SessionState.RUNNING) {
-                    // Appui court bouton bas = passage manuel (backup détection auto)
-                    Log.d("MainActivity", "Back = lap manuel")
-                    recordLapWithStrokes()
-                } else if (state == SessionState.PAUSED) {
-                    // En pause : ignorer le back
-                } else {
-                    isEnabled = false
-                    onBackPressedDispatcher.onBackPressed()
-                    isEnabled = true
-                }
-            }
-        })
+        // Rattrapage au lancement : si un envoi vers le téléphone a échoué lors
+        // d'une séance précédente (téléphone hors de portée, processus tué juste
+        // après l'enregistrement), il n'était jamais retenté.
+        //
+        // Deux régimes. Une seule fois, au premier lancement qui suit la mise à
+        // jour : TOUT l'historique, pour rapatrier les séances antérieures à la
+        // mise en place de la synchronisation (60 et quelques séances d'avril à
+        // août 2026, jamais transmises). Ensuite : les dernières seulement, à
+        // chaque lancement, ce qui suffit puisqu'une séance ne peut être perdue
+        // que dans les instants qui suivent sa création.
+        lifecycleScope.launch(Dispatchers.IO) {
+            val complet = !prefs.resyncCompletFait
+            val aRenvoyer = sessionRepository.getRecentSessions(
+                if (complet) RESYNC_HISTORIQUE_COMPLET else RESYNC_FENETRE
+            )
+            val toutDepose = WearSyncManager.resyncRecent(applicationContext, aRenvoyer)
+            // Le drapeau n'est posé que si TOUTES les séances ont été déposées.
+            // Si le Data Layer était indisponible (téléphone éteint, Bluetooth
+            // coupé), il reste faux et le rattrapage complet sera retenté au
+            // lancement suivant.
+            if (complet && toutDepose) prefs.setResyncCompletFait(true)
+        }
+
+        // Le retour (bouton du bas) est intercepté par le BackHandler de
+        // l'écran de nage — un seul point d'entrée, sinon l'appui compte double.
 
         setContent {
             PiscineTimerTheme {
@@ -113,25 +314,41 @@ class MainActivity : ComponentActivity() {
                 val vibrationOn  by prefs.vibrationEnabled.collectAsState()
                 val currentSpm   by _currentSpm.asStateFlow().collectAsState()
                 val swimStyle    by _swimStyle.asStateFlow().collectAsState()
+                val isAmbient    by _isAmbient.asStateFlow().collectAsState()
+                val ambientTick  by _ambientTick.asStateFlow().collectAsState()
 
                 var lastCustomMeters by remember { mutableStateOf(prefs.lastCustomMeters) }
 
-                // ── Verrouillage écran (bloque bouton HOME pendant la nage) ──
+                // Verrouillage géré par SwimmingScreen (gestes tactiles bloqués en RUNNING)
+                // startLockTask() supprimé — bloquait le bouton HOME et empêchait de quitter
+
+                // ── Arrêt automatique après 5 min sans virage ─────────────────
+                // Garantit qu'on ne reste jamais bloqué dans une séance, même si
+                // le bouton n'est pas transmis à l'app.
+                val autoFinish by sessionManager.autoFinishRequested.collectAsState()
+                LaunchedEffect(autoFinish) {
+                    if (autoFinish) {
+                        Log.d("MainActivity", "Arrêt automatique — 5 min sans virage")
+                        sessionManager.clearAutoFinishRequest()
+                        vibrer(longArrayOf(0, 500, 200, 500, 200, 500))
+                        finishSession()
+                    }
+                }
+
+                // ── Écran allumé pendant toute la séance ──────────────────────
+                // Sans ça, la montre passe en "dream" ambient au bout de 60 s et
+                // le PREMIER appui bouton n'est plus qu'un réveil d'écran : il est
+                // consommé par le système et n'atteint jamais l'app (vérifié par
+                // logcat le 08/08/2026 — aucun événement touche côté app).
+                // Le mode ambient reste attaché en secours : si le système force
+                // malgré tout la mise en veille (eau sur l'écran, geste paume),
+                // on bascule en affichage assombri plutôt qu'en écran noir.
                 LaunchedEffect(session.state) {
-                    when (session.state) {
-                        SessionState.RUNNING -> {
-                            try {
-                                startLockTask() // pin écran → HOME ne quitte plus l'app
-                            } catch (e: Exception) {
-                                android.util.Log.w("MainActivity", "startLockTask non disponible: ${e.message}")
-                            }
-                        }
-                        SessionState.PAUSED -> { /* conserver le pin pendant la pause */ }
-                        else -> {
-                            try {
-                                stopLockTask()
-                            } catch (e: Exception) { }
-                        }
+                    if (session.state == SessionState.RUNNING ||
+                        session.state == SessionState.PAUSED) {
+                        window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                    } else {
+                        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
                     }
                 }
 
@@ -144,11 +361,12 @@ class MainActivity : ComponentActivity() {
                                 putExtra(SwimTimerService.EXTRA_ELAPSED, elapsedMs)
                                 putExtra(SwimTimerService.EXTRA_LAPS, session.lapCount)
                                 putExtra(SwimTimerService.EXTRA_POOL_LENGTH, session.poolLength.name)
+                                putExtra(SwimTimerService.EXTRA_POOL_METERS, session.effectivePoolMeters)
                             })
                         SessionState.IDLE, SessionState.FINISHED ->
-                            startService(Intent(this@MainActivity, SwimTimerService::class.java).apply {
-                                action = SwimTimerService.ACTION_STOP
-                            })
+                            // stopService() au lieu de startService(ACTION_STOP) :
+                            // startService depuis l'arrière-plan lance BackgroundServiceStartNotAllowedException
+                            stopService(Intent(this@MainActivity, SwimTimerService::class.java))
                         else -> { }
                     }
                 }
@@ -201,9 +419,19 @@ class MainActivity : ComponentActivity() {
                     }
                 }
 
+                // Si une séance est en cours, démarrer directement sur l'écran de
+                // nage : sans ça, toute recréation de l'activité (réveil après
+                // ambient, retour depuis le cadran…) repart sur l'accueil et donne
+                // l'impression que la séance a été perdue.
+                val startDest = remember {
+                    val etat = sessionManager.session.value.state
+                    if (etat == SessionState.RUNNING || etat == SessionState.PAUSED)
+                        Routes.SWIMMING else Routes.READY
+                }
+
                 SwipeDismissableNavHost(
                     navController    = navController,
-                    startDestination = Routes.READY,
+                    startDestination = startDest,
                     userSwipeEnabled = session.state != SessionState.RUNNING &&
                                        session.state != SessionState.PAUSED
                 ) {
@@ -247,6 +475,16 @@ class MainActivity : ComponentActivity() {
 
                     // ── Nage ──────────────────────────────────────────────────
                     composable(Routes.SWIMMING) {
+                        // Interception du retour AU NIVEAU DE LA COMPOSITION :
+                        // enregistré après le callback interne de la navigation,
+                        // donc prioritaire (le dernier enregistré gagne). C'est le
+                        // seul point où l'on capte aussi le "predictive back" —
+                        // sinon l'écran glisse à droite au lieu de mettre en pause.
+                        BackHandler(
+                            enabled = session.state == SessionState.RUNNING ||
+                                      session.state == SessionState.PAUSED
+                        ) { onPhysicalButton() }
+
                         SwimmingScreen(
                             session          = session,
                             elapsedMs        = elapsedMs,
@@ -257,26 +495,11 @@ class MainActivity : ComponentActivity() {
                             currentSpm       = currentSpm,
                             lapDetector      = null,
                             swimStyle        = swimStyle,
+                            isAmbient        = isAmbient,
+                            ambientTick      = ambientTick,
                             onLap            = { recordLapWithStrokes() },
                             onTogglePause    = { sessionManager.togglePause() },
-                            onFinish         = {
-                                // Capture AVANT finish() pour éviter toute race condition
-                                val snap    = sessionManager.session.value
-                                val elapsed = sessionManager.elapsedMs.value
-                                sessionManager.finish()
-                                lifecycleScope.launch(Dispatchers.IO) {
-                                    if (snap.lapCount > 0) {
-                                        val savedId = sessionRepository.saveSession(snap, elapsed)
-                                        Log.d("Room", "Session sauvegardée — id=$savedId laps=${snap.lapCount}")
-                                        sessionRepository.getSessionById(savedId)?.let { entity ->
-                                            WearSyncManager.sendSession(applicationContext, entity)
-                                        }
-                                    } else {
-                                        Log.w("Room", "Session ignorée — 0 laps enregistrés")
-                                    }
-                                }
-                                navController.navigate(Routes.SUMMARY)
-                            }
+                            onFinish         = { finishSession() }
                         )
                     }
 
@@ -310,7 +533,18 @@ class MainActivity : ComponentActivity() {
                         }
                         HistoryScreen(
                             sessions = sessions,
-                            onBack   = { navController.popBackStack() }
+                            onBack   = { navController.popBackStack() },
+                            onDelete = { seance ->
+                                lifecycleScope.launch(Dispatchers.IO) {
+                                    sessionRepository.deleteSession(seance.id)
+                                    // Propagation au téléphone : sans ça la séance
+                                    // supprimée ici resterait dans son historique
+                                    WearSyncManager.sendDelete(
+                                        applicationContext, seance.id, seance.startTimestamp
+                                    )
+                                    sessions = sessionRepository.getRecentSessions(20)
+                                }
+                            }
                         )
                     }
                 }
@@ -347,29 +581,52 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
-        val currentRoute = navController.currentDestination?.route
-        if (currentRoute != Routes.SWIMMING) return super.onKeyDown(keyCode, event)
-        val app = application as PiscineTimerApp
-        return when (keyCode) {
-            KeyEvent.KEYCODE_STEM_1, 294 -> {
-                if (event?.repeatCount == 0) recordLapWithStrokes()
-                true
+    /**
+     * Interception des boutons physiques AVANT toute distribution.
+     *
+     * ⚠️ Indispensable pour BACK : SwipeDismissableNavHost enregistre son propre
+     * OnBackPressedCallback pendant setContent, donc APRÈS le nôtre — et c'est le
+     * dernier enregistré qui l'emporte. Résultat constaté le 07/08/2026 : le
+     * premier appui ramenait à l'écran précédent au lieu de mettre en pause.
+     * dispatchKeyEvent passe avant la hiérarchie de vues et le dispatcher.
+     *
+     * Selon la montre, le bouton du bas arrive en BACK ou en STEM_1/STEM_2 :
+     * les deux sont traités ici, avec la même logique (pause en nage, arrêt en pause).
+     */
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        // ⚠️ PAS de KEYCODE_BACK ici : il est traité par le BackHandler de
+        // l'écran de nage. Le traiter aux deux endroits faisait remonter UN SEUL
+        // appui physique deux fois à 14 ms d'intervalle → interprété en double
+        // appui → la séance se terminait dès le premier appui (09/08/2026).
+        // Ici, uniquement les codes STEM, que le BackHandler ne voit pas.
+        val estBoutonBas = event.keyCode == KeyEvent.KEYCODE_STEM_PRIMARY  ||   // 264
+                           event.keyCode == KeyEvent.KEYCODE_STEM_1        ||   // 265
+                           event.keyCode == KeyEvent.KEYCODE_STEM_2        ||   // 266
+                           event.keyCode == KeyEvent.KEYCODE_STEM_3             // 267
+
+        if (estBoutonBas) {
+            val app   = application as PiscineTimerApp
+            val state = app.sessionManager.session.value.state
+            if (state == SessionState.RUNNING || state == SessionState.PAUSED) {
+                // Agir au relâchement ; les répétitions (maintien) sont ignorées
+                if (event.action == KeyEvent.ACTION_UP) onPhysicalButton()
+                return true
             }
-            KeyEvent.KEYCODE_STEM_2, 295 -> {
-                app.sessionManager.finish()
-                navController.navigate(Routes.SUMMARY)
-                true
-            }
-            else -> super.onKeyDown(keyCode, event)
         }
+        return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {
         super.onDestroy()
         strokeCounter?.stop()
         spmCollectJob?.cancel()
-        val app = application as PiscineTimerApp
-        app.sessionManager.clear()
+        // ⚠️ NE PAS appeler sessionManager.clear() ici : le SessionManager vit
+        // dans l'Application, pas dans l'activité. clear() annule son scope de
+        // coroutines DÉFINITIVEMENT — le ticker du chrono ne redémarre alors
+        // plus jamais de tout le processus, alors que l'activité, elle, est
+        // détruite et recréée sans cesse (ambient, récents, mémoire).
+        // Symptôme observé les 17 et 23/10/2026 : longueurs correctement
+        // comptées (elles ne dépendent pas du ticker) mais durée totale
+        // enregistrée à 0 s et dernière longueur jamais ajoutée.
     }
 }

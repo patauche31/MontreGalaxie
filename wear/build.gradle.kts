@@ -20,7 +20,7 @@ android {
         applicationId = "com.piscine.timer"
         minSdk = 30          // Wear OS 3 minimum
         targetSdk = 35          // minimum exigé par Google Play pour Wear OS
-        versionCode = 2
+        versionCode = 3
         versionName = "1.0"
     }
 

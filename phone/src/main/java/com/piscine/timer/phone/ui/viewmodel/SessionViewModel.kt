@@ -1,12 +1,17 @@
 package com.piscine.timer.phone.ui.viewmodel
 
+import android.content.Context
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
 import com.piscine.timer.phone.data.db.SessionDao
+import com.piscine.timer.phone.data.sync.PhoneSyncManager
 import kotlinx.coroutines.launch
 
-class SessionViewModel(private val dao: SessionDao) : ViewModel() {
+class SessionViewModel(
+    private val dao: SessionDao,
+    private val appContext: Context
+) : ViewModel() {
     val sessions      = dao.getAllSessions()
     val sessionCount  = dao.getSessionCount()
     val totalDistance = dao.getTotalDistance()
@@ -14,8 +19,17 @@ class SessionViewModel(private val dao: SessionDao) : ViewModel() {
     val bestLap25m    = dao.getBestLap25m()
     val bestLap50m    = dao.getBestLap50m()
 
+    /**
+     * Supprime la séance ici ET sur la montre : sans la propagation, la séance
+     * effacée sur le téléphone survivait dans l'historique de la montre.
+     * Le timestamp est lu AVANT la suppression, il sert de clé côté montre.
+     */
     fun deleteSession(id: Long) {
-        viewModelScope.launch { dao.deleteSession(id) }
+        viewModelScope.launch {
+            val ts = dao.getSessionById(id)?.startTimestamp ?: 0L
+            dao.deleteSession(id)
+            PhoneSyncManager.sendDelete(appContext, id, ts)
+        }
     }
 
     fun insertDemoSessions() {
@@ -59,9 +73,12 @@ class SessionViewModel(private val dao: SessionDao) : ViewModel() {
     }
 }
 
-class SessionViewModelFactory(private val dao: SessionDao) : ViewModelProvider.Factory {
+class SessionViewModelFactory(
+    private val dao: SessionDao,
+    private val appContext: Context
+) : ViewModelProvider.Factory {
     override fun <T : ViewModel> create(modelClass: Class<T>): T {
         @Suppress("UNCHECKED_CAST")
-        return SessionViewModel(dao) as T
+        return SessionViewModel(dao, appContext) as T
     }
 }

@@ -34,4 +34,8 @@ interface SessionDao {
 
     @Query("DELETE FROM sessions WHERE id = :id")
     suspend fun deleteSession(id: Long)
+
+    /** Filet si les id ont divergé entre montre et téléphone */
+    @Query("DELETE FROM sessions WHERE startTimestamp = :startTimestamp")
+    suspend fun deleteSessionByTimestamp(startTimestamp: Long)
 }

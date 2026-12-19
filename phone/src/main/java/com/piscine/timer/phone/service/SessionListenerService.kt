@@ -22,8 +22,24 @@ class SessionListenerService : WearableListenerService() {
 
     override fun onDataChanged(dataEvents: DataEventBuffer) {
         dataEvents.forEach { event ->
+            val path = event.dataItem.uri.path ?: ""
+
+            // Séance supprimée sur la montre → la retirer ici aussi
+            if (event.type == DataEvent.TYPE_CHANGED && path.startsWith("/piscine/delete-wear/")) {
+                val map = DataMapItem.fromDataItem(event.dataItem).dataMap
+                val id  = map.getLong("id")
+                val ts  = map.getLong("startTimestamp")
+                scope.launch {
+                    val dao = SwimDatabase.getInstance(applicationContext).sessionDao()
+                    dao.deleteSession(id)
+                    if (ts > 0L) dao.deleteSessionByTimestamp(ts)
+                    Log.d("SessionListener", "Suppression demandée par la montre — id=$id ts=$ts")
+                }
+                return@forEach
+            }
+
             if (event.type == DataEvent.TYPE_CHANGED &&
-                event.dataItem.uri.path?.startsWith("/piscine/session/") == true) {
+                path.startsWith("/piscine/session/")) {
 
                 val dataMap = DataMapItem.fromDataItem(event.dataItem).dataMap
                 val session = SessionEntity(

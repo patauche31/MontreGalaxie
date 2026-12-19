@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Même libellé que la montre (wear/src/main/res/values/strings.xml) :
+         les deux applications sont publiées sous une fiche Play commune. -->
+    <string name="app_name">Piscine Timer</string>
+</resources>

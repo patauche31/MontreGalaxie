@@ -7,9 +7,23 @@
     <!-- Vibration pour confirmer un passage -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
-    <!-- Service en premier plan (Ongoing Activity cadran) -->
+    <!-- Service en premier plan (Ongoing Activity cadran).
+         Type « health » : la doc Android le définit comme couvrant « tout usage de
+         longue durée pour les applications de la catégorie fitness, tels que les
+         traceurs d'exercice » — c'est exactement le suivi d'une séance de nage.
+         Le type « dataSync » (utilisé jusqu'au 19/12/2026) était la mauvaise
+         catégorie pour Google Play et Android 15 le plafonne à 6 h par 24 h. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
-    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_HEALTH" />
+
+    <!-- Prérequis du type « health » : Android exige qu'au moins une permission
+         de la liste soit accordée. ACTIVITY_RECOGNITION est celle qui correspond
+         à ce que fait l'app — compter les longueurs nagées, donc reconnaître une
+         activité physique à partir des capteurs de mouvement.
+         Si l'utilisateur la refuse, le service tourne sans premier plan
+         (voir SwimTimerService.showOngoingActivity) : la séance fonctionne
+         toujours, seul l'indicateur sur le cadran disparaît. -->
+    <uses-permission android:name="android.permission.ACTIVITY_RECOGNITION" />
 
     <!-- Déclarer que c'est une app Wear OS -->
     <uses-feature android:name="android.hardware.type.watch" />
@@ -21,7 +35,20 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@android:style/Theme.DeviceDefault"
-        android:keepScreenOn="true">
+        android:enableOnBackInvokedCallback="false">
+
+        <!-- App autonome : fonctionne sans l'app téléphone, qui ne sert qu'à
+             consulter l'historique. Sans cette déclaration, Google Play la
+             considère comme dépendante du mobile et restreint sa distribution
+             (montres appairées à un iPhone, installation depuis la montre). -->
+        <meta-data
+            android:name="com.google.android.wearable.standalone"
+            android:value="true" />
+
+        <!-- Bibliothèque Wear (requise pour le mode ambient / always-on) -->
+        <uses-library
+            android:name="com.google.android.wearable"
+            android:required="false" />
 
         <activity
             android:name=".presentation.MainActivity"
@@ -35,10 +62,23 @@
             </intent-filter>
         </activity>
 
+        <!-- Reçoit du téléphone les suppressions de séance -->
+        <service
+            android:name=".data.sync.DeleteListenerService"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="com.google.android.gms.wearable.DATA_CHANGED" />
+                <data
+                    android:host="*"
+                    android:pathPrefix="/piscine/delete/"
+                    android:scheme="wear" />
+            </intent-filter>
+        </service>
+
         <service
             android:name=".service.SwimTimerService"
             android:exported="false"
-            android:foregroundServiceType="dataSync" />
+            android:foregroundServiceType="health" />
 
     </application>
 
