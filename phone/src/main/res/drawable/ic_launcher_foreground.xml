@@ -1,20 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- Piscine Timer — couche avant de l'icone adaptative.
+     Genere le 19/12/2026 depuis la geometrie relevee sur l'icone d'origine
+     (voir play-store/icone.py). Ne pas editer a la main : regenerer. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    <!-- Icône nageur stylisé (onde + bonhomme) -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M54,30 m-8,0 a8,8 0 1,0 16,0 a8,8 0 1,0 -16,0" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M38,55 Q46,48 54,55 Q62,62 70,55 L72,60 Q64,67 54,62 Q44,57 36,62 Z" />
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M46,45 L54,38 L62,42 L70,50 L64,54 L58,46 L54,50 L48,52 Z" />
-    <path
-        android:fillColor="#4FC3F7"
-        android:pathData="M30,68 Q38,61 46,68 Q54,75 62,68 Q70,61 78,68 L78,76 Q70,69 62,76 Q54,83 46,76 Q38,69 30,76 Z" />
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+  <group android:pivotX="256.0" android:pivotY="232.0"
+         android:scaleX="0.20005" android:scaleY="0.20005"
+         android:translateX="-202.00" android:translateY="-178.00">
+    <path android:fillColor="#FFFFFF" android:pathData="M221.33,56.00 L290.67,56.00 a8.00,8.00 0 0,1 8.00,8.00 L298.67,72.00 a8.00,8.00 0 0,1 -8.00,8.00 L221.33,80.00 a8.00,8.00 0 0,1 -8.00,-8.00 L213.33,64.00 a8.00,8.00 0 0,1 8.00,-8.00 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M210.66,77.33 L301.34,77.33 a5.33,5.33 0 0,1 5.33,5.33 L306.67,98.67 a5.33,5.33 0 0,1 -5.33,5.33 L210.66,104.00 a5.33,5.33 0 0,1 -5.33,-5.33 L205.33,82.66 a5.33,5.33 0 0,1 5.33,-5.33 Z"/>
+    <path android:fillColor="#FFFFFF"     android:pathData="M104.00,256.00 a152.00,152.00 0 1,0 304.00,0 a152.00,152.00 0 1,0 -304.00,0 Z"/>
+    <path android:fillColor="#1565C0" android:pathData="M112.53,256.00 a143.47,143.47 0 1,0 286.94,0 a143.47,143.47 0 1,0 -286.94,0 Z"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="4.8"
+          android:strokeLineCap="round" android:pathData="M256.00,136.53 L256.00,115.20 M315.74,152.54 L326.40,134.06 M359.46,196.27 L377.94,185.60 M375.47,256.00 L396.80,256.00 M359.46,315.74 L377.94,326.40 M315.74,359.46 L326.40,377.94 M256.00,375.47 L256.00,396.80 M196.27,359.46 L185.60,377.94 M152.54,315.74 L134.06,326.40 M136.53,256.00 L115.20,256.00 M152.54,196.26 L134.06,185.60 M196.26,152.54 L185.60,134.06"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="2.4"
+          android:strokeLineCap="round" android:pathData="M269.60,126.57 L270.72,115.97 M283.06,128.70 L285.27,118.28 M296.22,132.23 L299.51,122.09 M308.93,137.11 L313.27,127.37 M332.49,150.71 L338.76,142.09 M343.08,159.29 L350.21,151.37 M352.71,168.92 L360.63,161.79 M361.29,179.51 L369.91,173.24 M374.89,203.07 L384.63,198.73 M379.77,215.78 L389.91,212.49 M383.30,228.94 L393.72,226.73 M385.43,242.40 L396.03,241.28 M385.43,269.60 L396.03,270.72 M383.30,283.06 L393.72,285.27 M379.77,296.22 L389.91,299.51 M374.89,308.93 L384.63,313.27 M361.29,332.49 L369.91,338.76 M352.71,343.08 L360.63,350.21 M343.08,352.71 L350.21,360.63 M332.49,361.29 L338.76,369.91 M308.93,374.89 L313.27,384.63 M296.22,379.77 L299.51,389.91 M283.06,383.30 L285.27,393.72 M269.60,385.43 L270.72,396.03 M242.40,385.43 L241.28,396.03 M228.94,383.30 L226.73,393.72 M215.78,379.77 L212.49,389.91 M203.07,374.89 L198.73,384.63 M179.51,361.29 L173.24,369.91 M168.92,352.71 L161.79,360.63 M159.29,343.08 L151.37,350.21 M150.71,332.49 L142.09,338.76 M137.11,308.93 L127.37,313.27 M132.23,296.22 L122.09,299.51 M128.70,283.06 L118.28,285.27 M126.57,269.60 L115.97,270.72 M126.57,242.40 L115.97,241.28 M128.70,228.94 L118.28,226.73 M132.23,215.78 L122.09,212.49 M137.11,203.07 L127.37,198.73 M150.71,179.51 L142.09,173.24 M159.29,168.92 L151.37,161.79 M168.92,159.29 L161.79,151.37 M179.51,150.71 L173.24,142.09 M203.07,137.11 L198.73,127.37 M215.78,132.23 L212.49,122.09 M228.94,128.70 L226.73,118.28 M242.40,126.57 L241.28,115.97"/>
+    <path android:strokeColor="#4FC3F7" android:strokeWidth="2.93"
+          android:strokeLineCap="round"
+          android:pathData="M256.0,256.0 L362.48,175.76"/>
+    <path android:strokeColor="#FFFFFF" android:strokeWidth="6.4"
+          android:strokeLineCap="round"
+          android:pathData="M256.0,256.0 L256.0,138.67"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M244.00,256.00 a12.00,12.00 0 1,0 24.00,0 a12.00,12.00 0 1,0 -24.00,0 Z"/>
+  </group>
 </vector>
