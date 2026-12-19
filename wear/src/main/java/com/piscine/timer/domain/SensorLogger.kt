@@ -25,6 +25,17 @@ class SensorLogger(private val context: Context) {
 
     companion object {
         private const val TAG = "SensorLogger"
+
+        /**
+         * Nombre de journaux conservés. Sans purge, les fichiers s'accumulent
+         * indéfiniment : 330 Mo relevés sur la montre le 19/12/2026, dont un
+         * seul fichier de 70 Mo. Les 5 derniers suffisent largement pour
+         * analyser une séance qui s'est mal passée.
+         */
+        private const val JOURNAUX_CONSERVES = 5
+
+        /** Préfixe des journaux de capteurs dans les fichiers internes */
+        private const val PREFIXE = "sensor_debug_"
     }
 
     private var writer    : BufferedWriter? = null
@@ -37,9 +48,10 @@ class SensorLogger(private val context: Context) {
     fun start() {
         if (isActive) return
         try {
+            purgerAnciensJournaux()
             val ts   = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())
             val dir  = context.filesDir
-            file     = File(dir, "sensor_debug_$ts.csv")
+            file     = File(dir, "$PREFIXE$ts.csv")
             writer   = BufferedWriter(FileWriter(file!!))
             startMs  = System.currentTimeMillis()
             isActive = true
@@ -62,13 +74,14 @@ class SensorLogger(private val context: Context) {
         if (!isActive) return
         try {
             val elapsed = System.currentTimeMillis() - startMs
+            // Locale.US impératif : en locale FR, %.3f écrit "0,361" et casse le CSV
             writer!!.write(
                 "$elapsed," +
-                "${"%.3f".format(ax)}," +
-                "${"%.3f".format(ay)}," +
-                "${"%.3f".format(az)}," +
-                "${"%.3f".format(magnitude)}," +
-                "${"%.3f".format(smoothed)}," +
+                "${"%.3f".format(Locale.US, ax)}," +
+                "${"%.3f".format(Locale.US, ay)}," +
+                "${"%.3f".format(Locale.US, az)}," +
+                "${"%.3f".format(Locale.US, magnitude)}," +
+                "${"%.3f".format(Locale.US, smoothed)}," +
                 "$event\n"
             )
             // Flush seulement sur les événements pour éviter ralentissement
@@ -110,15 +123,40 @@ class SensorLogger(private val context: Context) {
     /** Liste les fichiers debug disponibles dans les fichiers internes */
     fun listFiles(): List<String> =
         context.filesDir.listFiles()
-            ?.filter { it.name.startsWith("sensor_debug_") }
+            ?.filter { it.name.startsWith(PREFIXE) }
             ?.map { it.name }
             ?: emptyList()
 
     /** Supprime tous les fichiers debug (après analyse) */
     fun clearFiles() {
         context.filesDir.listFiles()
-            ?.filter { it.name.startsWith("sensor_debug_") }
+            ?.filter { it.name.startsWith(PREFIXE) }
             ?.forEach { it.delete() }
         Log.d(TAG, "Fichiers debug supprimés")
+    }
+
+    /**
+     * Ne garde que les [JOURNAUX_CONSERVES] journaux les plus récents.
+     * Appelée au démarrage de chaque séance : le nouveau fichier n'existe pas
+     * encore, donc on conserve en fait ce nombre-là plus celui qui s'ouvre.
+     */
+    private fun purgerAnciensJournaux() {
+        try {
+            val journaux = context.filesDir.listFiles()
+                ?.filter { it.name.startsWith(PREFIXE) }
+                ?.sortedByDescending { it.lastModified() }
+                ?: return
+            if (journaux.size <= JOURNAUX_CONSERVES) return
+            var octetsLiberes = 0L
+            journaux.drop(JOURNAUX_CONSERVES).forEach {
+                val taille = it.length()
+                if (it.delete()) octetsLiberes += taille
+            }
+            Log.d(TAG, "Purge : ${journaux.size - JOURNAUX_CONSERVES} journaux supprimés " +
+                       "(${octetsLiberes / 1024} Ko libérés)")
+        } catch (e: Exception) {
+            // Une purge qui échoue ne doit jamais empêcher une séance de démarrer
+            Log.e(TAG, "Erreur purge des journaux", e)
+        }
     }
 }

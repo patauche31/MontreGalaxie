@@ -11,6 +11,8 @@ import androidx.compose.ui.unit.sp
 import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import androidx.wear.compose.foundation.lazy.itemsIndexed
 import androidx.wear.compose.material.*
+import androidx.wear.compose.material.dialog.Alert
+import androidx.wear.compose.material.dialog.Dialog
 import com.piscine.timer.data.db.SessionEntity
 import com.piscine.timer.domain.model.LapData.Companion.formatTime
 import com.piscine.timer.presentation.theme.*
@@ -20,13 +22,19 @@ import java.util.*
 /**
  * Écran historique des sessions — scrollable avec la couronne.
  * Affiche les 20 dernières sessions avec stats clés.
+ *
+ * Toucher une séance ouvre une confirmation de suppression, laquelle est
+ * propagée au téléphone. La confirmation explicite (🗑) est le garde-fou :
+ * l'historique n'a pas d'écran de détail, le tap n'a donc pas d'autre usage.
  */
 @Composable
 fun HistoryScreen(
     sessions: List<SessionEntity>,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    onDelete: (SessionEntity) -> Unit = {}
 ) {
     val dateFormat = SimpleDateFormat("dd/MM HH:mm", Locale.FRANCE)
+    var aSupprimer by remember { mutableStateOf<SessionEntity?>(null) }
 
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -95,9 +103,10 @@ fun HistoryScreen(
             // ── Liste des sessions ────────────────────────────────────────────
             itemsIndexed(sessions) { index, session ->
                 SessionCard(
-                    session    = session,
-                    index      = index + 1,
-                    dateStr    = dateFormat.format(Date(session.startTimestamp))
+                    session     = session,
+                    index       = index + 1,
+                    dateStr     = dateFormat.format(Date(session.startTimestamp)),
+                    onClickCarte = { aSupprimer = session }
                 )
             }
         }
@@ -115,13 +124,56 @@ fun HistoryScreen(
             }
         }
     }
+
+    // ── Confirmation de suppression ──────────────────────────────────────────
+    aSupprimer?.let { seance ->
+        Dialog(
+            showDialog       = true,
+            onDismissRequest = { aSupprimer = null }
+        ) {
+            Alert(
+                title = {
+                    Text(
+                        "Supprimer ?",
+                        fontSize   = 14.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign  = TextAlign.Center
+                    )
+                },
+                negativeButton = {
+                    Button(
+                        onClick = { aSupprimer = null },
+                        colors  = ButtonDefaults.buttonColors(
+                            backgroundColor = MaterialTheme.colors.surface
+                        )
+                    ) { Text("✕", fontSize = 16.sp) }
+                },
+                positiveButton = {
+                    Button(
+                        onClick = { onDelete(seance); aSupprimer = null },
+                        colors  = ButtonDefaults.buttonColors(backgroundColor = Red400)
+                    ) { Text("🗑", fontSize = 14.sp) }
+                }
+            ) {
+                Text(
+                    text      = "${seance.lapCount}×${seance.poolLengthMeters}m — " +
+                                "${seance.totalDistanceMeters} m\naussi sur le téléphone",
+                    fontSize  = 11.sp,
+                    color     = MaterialTheme.colors.onBackground.copy(alpha = 0.7f),
+                    textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
 }
 
+@OptIn(ExperimentalWearMaterialApi::class)
 @Composable
 private fun SessionCard(
     session: SessionEntity,
     index: Int,
-    dateStr: String
+    dateStr: String,
+    onClickCarte: () -> Unit = {}
 ) {
     val lapTimes = if (session.lapTimesJson.isNotBlank())
         session.lapTimesJson.split(",").mapNotNull { it.trim().toLongOrNull() }
@@ -129,8 +181,11 @@ private fun SessionCard(
 
     val bestMs = lapTimes.minOrNull()
 
+    // ⚠️ onClick du Card et non un detectTapGestures sur son modifier : le Card
+    // de Wear Compose installe son propre gestionnaire de clic, qui consomme le
+    // geste avant tout détecteur placé sur le modifier extérieur.
     Card(
-        onClick  = {},
+        onClick  = onClickCarte,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {

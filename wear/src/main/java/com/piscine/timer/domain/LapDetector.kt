@@ -5,39 +5,56 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.os.Handler
-import android.os.Looper
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.util.Log
 import com.piscine.timer.domain.model.PoolLength
-import kotlin.math.sqrt
+import java.util.Locale
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.exp
+import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
- * Détection automatique des virages — algorithme double capteur.
+ * Détection automatique des virages — comparaison de DEUX FENÊTRES DE CAP.
  *
- * Données réelles CSV (Galaxy Watch 5 Pro, dos crawlé 25m) :
- * ┌─────────────────────────────────────────────────────────────────────────┐
- * │  Au virage (demi-tour) :                                                │
- * │    1. Rotation gyroscope élevée  (demi-tour corps : 2–8 rad/s)         │
- * │    2. Suivi d'un pic accéléro    (push-off mur   : 8–20 m/s²)          │
- * │                                                                         │
- * │  Pendant la nage normale :                                              │
- * │    Rotation : 0.5–1.5 rad/s  (roulis de nage)                          │
- * │    Accéléro : 0.5–10 m/s²   (coups de bras)                            │
- * └─────────────────────────────────────────────────────────────────────────┘
+ * ══ Historique des approches ══════════════════════════════════════════════
+ * 1. Pic d'accélération > 8 m/s² + cooldown → illusion : 1299 pics distincts
+ *    en 581 s (~2/s). Simple métronome calé sur le cooldown.
+ * 2. Cap absolu vs référence figée 8 s après le virage → la référence était
+ *    parfois capturée pendant la transition, donc de travers : la longueur
+ *    suivante se mesurait contre une base fausse (séance 01/08 16:27, 8/10).
+ * 3. ✅ Cette version : aucune référence figée. On compare la direction
+ *    MOYENNE de la longueur en cours à celle d'il y a GAP_MS.
  *
- * Algorithme :
- *   1. Gyroscope détecte rotation > ROTATION_THRESHOLD  → "pré-virage" mémorisé
- *   2. Dans les ROTATION_WINDOW_MS suivants, si accéléro > PUSH_THRESHOLD
- *      ET cooldown minLapMs respecté → virage validé ✅
+ * ══ Principe ══════════════════════════════════════════════════════════════
+ *   fenêtre B (courante)  = cap moyen sur [maintenant − 6 s, maintenant]
+ *   fenêtre A (référence) = cap moyen sur [maintenant − 37 s, maintenant − 25 s]
+ *   écart(A, B) > TURN_ANGLE_DEG  ET  délai mini écoulé   → virage ✅
  *
- * Avantage : les coups de bras forts ne déclenchent pas de faux positifs
- * car ils ne sont pas précédés d'une rotation de demi-tour.
+ * Fenêtres ASYMÉTRIQUES : la courante est courte (réactivité, c'est elle qui
+ * fixe le retard), la référence est longue (direction stable).
+ *
+ * Moyennes circulaires sur vecteurs unitaires (pas de piège 359°→0°). Une
+ * fenêtre trop dispersée (résultante < MIN_RESULTANT), typiquement à cheval
+ * sur un virage, est rejetée — ce qui évite les doublons.
+ *
+ * Étalonné hors ligne sur 3 séances réelles (01/08 : 2 × 10 longueurs,
+ * 07/08 : 14 longueurs, bassin 25 m, ~56 s/longueur) → 14/14 et 10/10 sur les
+ * deux autres, retard médian 4 s (~2 m) contre 9-10 s avec des fenêtres de 15 s.
+ *
+ * ⚠️ Le dernier mur ne produit AUCUN virage : le nageur s'arrête au lieu de
+ * repartir. La dernière longueur est comptée par SessionManager.finish().
  */
 class LapDetector(
     context: Context,
     poolLength: PoolLength,
+    /** Longueur réelle du bassin en mètres (33 m et autres bassins inclus) */
+    private val poolMeters: Int = if (poolLength == PoolLength.POOL_CUSTOM) 33 else poolLength.meters,
+    /** Temps médian par longueur appris lors des séances précédentes (0 si inconnu) */
+    private val medianeApprise: Long = 0L,
     private val onLapDetected: () -> Unit,
     private val logger: SensorLogger? = null
 ) : SensorEventListener {
@@ -45,206 +62,331 @@ class LapDetector(
     companion object {
         private const val TAG = "LapDetector"
 
-        /**
-         * Seuil rotation gyroscope (rad/s).
-         * Demi-tour dos crawlé : 2–8 rad/s.
-         * Roulis nage normale  : 0.5–1.5 rad/s.
-         */
-        const val ROTATION_THRESHOLD = 3.5f
+        /** Constante de temps du lissage du cap (s) — absorbe le roulis des bras */
+        private const val TAU_S = 5.0f
 
         /**
-         * Seuil push-off accéléromètre (m/s²).
-         * Push-off mur : 8–20 m/s².
-         * Coup de bras : 0.5–10 m/s².
+         * Les trois fenêtres sont des FRACTIONS du temps d'une longueur, et non
+         * des durées fixes. Les valeurs calées sur un nageur à 55 s (6 s / 12 s /
+         * écart 25 s) valent 0,11, 0,22 et 0,45 de sa longueur — à 20 s la
+         * longueur, des fenêtres fixes placeraient la référence à cheval sur deux
+         * longueurs et l'écart de cap deviendrait ininterprétable.
+         *
+         * La courante reste courte : c'est elle qui fixe le retard de détection
+         * (à 15 s le virage arrivait ~10 m après le mur, à 6 s il tombe à ~2 m).
          */
-        const val PUSH_THRESHOLD = 8.0f
+        private const val FRACTION_WINDOW_B = 0.11
+        private const val FRACTION_WINDOW_A = 0.22
+        private const val FRACTION_GAP      = 0.45
 
-        /**
-         * Fenêtre après la rotation pour attendre le push-off (ms).
-         * Le demi-tour se fait ~0.5–2s avant le push-off.
-         */
-        const val ROTATION_WINDOW_MS = 3_000L
+        /** Planchers absolus : en deçà, le bruit du roulis des bras domine */
+        private const val MIN_WINDOW_B_MS = 2_500L
+        private const val MIN_WINDOW_A_MS = 5_000L
+        private const val MIN_GAP_MS      = 8_000L
 
-        /** Après détection, bloquer les taps manuels X ms (anti double-compte) */
+        /** Allure supposée tant qu'aucun rythme n'est connu : 2,2 s/m (25 m → 55 s) */
+        private const val SECONDES_PAR_METRE_DEFAUT = 2.2
+
+        /** Écart de cap (degrés) au-delà duquel c'est un demi-tour */
+        private const val TURN_ANGLE_DEG = 100f
+
+        /** Longueur de résultante mini : en dessous, direction trop dispersée */
+        private const val MIN_RESULTANT = 0.15f
+
+        /** Période d'échantillonnage dans le tampon (ms) */
+        private const val SAMPLE_MS = 250L
+
+        /** Période d'évaluation + log (ms) */
+        private const val EVAL_MS = 1_000L
+
+        /** Après détection, bloquer les taps manuels X ms */
         const val POST_DETECT_LOCKOUT_MS = 4_000L
+
+        /** Nombre de longueurs avant de se fier au rythme mesuré */
+        private const val RYTHME_MIN_LONGUEURS = 3
+
+        /** Nombre de longueurs retenues pour la médiane du rythme */
+        private const val RYTHME_FENETRE = 5
+
+        /** Une longueur sous cette fraction de la médiane = faux top */
+        private const val FRACTION_RYTHME = 0.80
     }
 
-    // ── Durée minimum entre deux virages ─────────────────────────────────────
-    private val minLapMs: Long = when (poolLength) {
-        PoolLength.POOL_25     -> 65_000L   // 65s — données réelles 26/04/2026
-        PoolLength.POOL_50     -> 70_000L
-        PoolLength.POOL_CUSTOM -> 30_000L
+    /**
+     * Les seuils dérivent de la LONGUEUR DU BASSIN et non de valeurs codées en
+     * dur : un nageur rapide fait 25 m en 20 s, un nageur de loisir en 55 s, et
+     * un seuil fixe à 40 s rejetterait tous les virages du premier — son rythme
+     * ne pourrait jamais s'établir et le compteur resterait à zéro.
+     *
+     *   allure la plus rapide plausible : 2,0 m/s  → 0,5 s/m  (25 m en 12,5 s)
+     *   allure la plus lente  plausible : 0,21 m/s → 4,8 s/m  (25 m en 120 s)
+     */
+    /** Temps d'une longueur servant de référence pour dimensionner les fenêtres */
+    private val longueurEstimeeMs: Long =
+        if (medianeApprise > 0L) medianeApprise
+        else (poolMeters * SECONDES_PAR_METRE_DEFAUT * 1000).toLong()
+
+    private val windowBMs: Long = maxOf(MIN_WINDOW_B_MS, (FRACTION_WINDOW_B * longueurEstimeeMs).toLong())
+    private val windowAMs: Long = maxOf(MIN_WINDOW_A_MS, (FRACTION_WINDOW_A * longueurEstimeeMs).toLong())
+    private val gapMs: Long     = maxOf(MIN_GAP_MS,      (FRACTION_GAP      * longueurEstimeeMs).toLong())
+
+    private val plancherMs: Long     = (poolMeters * 0.4 * 1000).toLong()   // 25 m → 10 s
+    private val maxLongueurMs: Long  = (poolMeters * 4.8 * 1000).toLong()   // 25 m → 120 s
+
+    /**
+     * Délai minimum tant que le rythme de la séance n'est pas connu.
+     * S'appuie sur le rythme APPRIS aux séances précédentes : pour un nageur
+     * de loisir il vaudra ~44 s et écartera ses faux tops dès la 1ʳᵉ longueur ;
+     * pour un nageur rapide ~18 s et laissera passer ses vrais virages.
+     * À la toute première séance, valeur permissive (0,6 s/m, soit 15 s pour
+     * 25 m) : mieux vaut un faux top que des longueurs jamais comptées.
+     */
+    private val minLapInitialMs: Long =
+        if (medianeApprise > 0L) maxOf(plancherMs, (FRACTION_RYTHME * medianeApprise).toLong())
+        else                     maxOf(plancherMs, (poolMeters * 0.6 * 1000).toLong())
+
+    /** Durées des dernières longueurs confirmées — base du rythme */
+    private val intervalles = ArrayDeque<Long>()
+
+    /**
+     * Délai minimum ADAPTÉ au rythme réel : une longueur nettement plus courte
+     * que les précédentes est un faux top, le rythme d'un nageur étant régulier.
+     * Validé hors ligne sur la séance du 13/09 : 34 longueurs comptées → 32, le
+     * compte réel.
+     */
+    private fun minLapMs(): Long {
+        if (intervalles.size < RYTHME_MIN_LONGUEURS) return minLapInitialMs
+        val tries = intervalles.sorted()
+        val mediane = tries[tries.size / 2]
+        return maxOf(plancherMs, (FRACTION_RYTHME * mediane).toLong())
     }
 
     // ── État interne ──────────────────────────────────────────────────────────
-    private var isActive          = false
-    private var lastDetectionMs   = 0L    // timestamp du dernier virage validé
-    private var lastRotationMs    = 0L    // timestamp de la dernière rotation élevée
-    private var inAccPeak         = false // évite de compter plusieurs fois le même pic
+    private var isActive        = false
+    private var lastDetectionMs = 0L
 
-    /** True pendant POST_DETECT_LOCKOUT_MS après une détection — bloque les taps manuels */
+    /** Cap lissé (vecteur unitaire) */
+    private var emaX = 0f
+    private var emaY = 0f
+    private var hasEma = false
+
+    /** Tampon circulaire des caps lissés : (timestamp, cos, sin) */
+    private val bufT = ArrayDeque<Long>()
+    private val bufX = ArrayDeque<Float>()
+    private val bufY = ArrayDeque<Float>()
+
+    private var lastSensorMs = 0L
+    private var lastSampleMs = 0L
+    private var lastEvalMs   = 0L
+
+    /** True pendant POST_DETECT_LOCKOUT_MS après une détection */
     val isInLockout: Boolean
         get() = System.currentTimeMillis() - lastDetectionMs < POST_DETECT_LOCKOUT_MS
-
-    // ── Handler – expire la fenêtre de rotation ───────────────────────────────
-    private val handler = Handler(Looper.getMainLooper())
-    private val rotationExpireRunnable = Runnable {
-        if (lastRotationMs > 0L) {
-            Log.v(TAG, "⏳ Fenêtre rotation expirée sans push-off")
-            lastRotationMs = 0L
-        }
-    }
 
     // ── Capteurs ──────────────────────────────────────────────────────────────
     private val sensorManager: SensorManager =
         context.getSystemService(Context.SENSOR_SERVICE) as SensorManager
 
-    private val linearAccSensor: Sensor? =
-        sensorManager.getDefaultSensor(Sensor.TYPE_LINEAR_ACCELERATION)
-
-    private val gyroSensor: Sensor? =
-        sensorManager.getDefaultSensor(Sensor.TYPE_GYROSCOPE)
+    private val rotationSensor: Sensor? =
+        sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
+            ?: sensorManager.getDefaultSensor(Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR)
 
     @Suppress("DEPRECATION")
     private val vibrator: Vibrator =
         context.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
 
-    val isAvailable: Boolean get() = linearAccSensor != null
+    val isAvailable: Boolean get() = rotationSensor != null
+
+    private val rotMatrix   = FloatArray(9)
+    private val orientation = FloatArray(3)
 
     // ── SensorEventListener ───────────────────────────────────────────────────
     override fun onSensorChanged(event: SensorEvent) {
         if (!isActive) return
+        if (event.sensor.type != Sensor.TYPE_ROTATION_VECTOR &&
+            event.sensor.type != Sensor.TYPE_GEOMAGNETIC_ROTATION_VECTOR) return
+
         val nowMs = System.currentTimeMillis()
 
-        when (event.sensor.type) {
+        // ── Cap instantané → vecteur unitaire ─────────────────────────────────
+        SensorManager.getRotationMatrixFromVector(rotMatrix, event.values)
+        SensorManager.getOrientation(rotMatrix, orientation)
+        val azimuth = orientation[0]
+        val x = cos(azimuth)
+        val y = sin(azimuth)
 
-            Sensor.TYPE_GYROSCOPE -> {
-                val rot = sqrt(
-                    event.values[0] * event.values[0] +
-                    event.values[1] * event.values[1] +
-                    event.values[2] * event.values[2]
-                )
-                // Log TOUTES les rotations > 1 rad/s pour calibration
-                if (rot > 1.0f) {
-                    logger?.event("GYR rot=${"%.2f".format(rot)}rad/s")
-                }
-                if (rot > ROTATION_THRESHOLD) {
-                    val cooldownOk = nowMs - lastDetectionMs >= minLapMs
-                    if (cooldownOk && lastRotationMs == 0L) {
-                        // Nouvelle rotation détectée → ouvre la fenêtre push-off
-                        lastRotationMs = nowMs
-                        inAccPeak      = false
-                        Log.v(TAG, "🔄 Rotation détectée : ${"%.1f".format(rot)} rad/s → attente push-off")
-                        // Si pas de push-off dans ROTATION_WINDOW_MS → réinitialiser
-                        handler.removeCallbacks(rotationExpireRunnable)
-                        handler.postDelayed(rotationExpireRunnable, ROTATION_WINDOW_MS)
-                    }
-                }
-            }
+        // ── Lissage exponentiel ───────────────────────────────────────────────
+        if (!hasEma) {
+            emaX = x; emaY = y; hasEma = true
+        } else {
+            val dtS   = ((nowMs - lastSensorMs).coerceIn(1L, 1_000L)) / 1000f
+            val alpha = 1f - exp(-dtS / TAU_S)
+            emaX += alpha * (x - emaX)
+            emaY += alpha * (y - emaY)
+        }
+        lastSensorMs = nowMs
 
-            Sensor.TYPE_LINEAR_ACCELERATION -> {
-                val acc = sqrt(
-                    event.values[0] * event.values[0] +
-                    event.values[1] * event.values[1] +
-                    event.values[2] * event.values[2]
-                )
-
-                // Log données brutes
-                logger?.log(
-                    ax        = event.values[0],
-                    ay        = event.values[1],
-                    az        = event.values[2],
-                    magnitude = acc,
-                    smoothed  = acc,
-                    event     = ""
-                )
-
-                if (acc > PUSH_THRESHOLD) {
-                    if (!inAccPeak) {
-                        inAccPeak = true
-                        val rotationRecent = lastRotationMs > 0L &&
-                                             nowMs - lastRotationMs <= ROTATION_WINDOW_MS
-                        val cooldownOk     = nowMs - lastDetectionMs >= minLapMs
-
-                        if (rotationRecent && cooldownOk) {
-                            // Rotation + push-off = virage confirmé ✅
-                            handler.removeCallbacks(rotationExpireRunnable)
-                            logger?.event("LAP_AUTO rot+push acc=${"%.1f".format(acc)}m/s2 cooldown=${nowMs - lastDetectionMs}ms")
-                            Log.d(TAG, "🏊 VIRAGE confirmé! rotation + push ${"%.1f".format(acc)} m/s²")
-                            lastRotationMs = 0L
-                            triggerLap(nowMs)
-                        } else if (!rotationRecent && cooldownOk) {
-                            Log.v(TAG, "💪 Pic ${"%.1f".format(acc)} m/s² sans rotation préalable → ignoré")
-                        }
-                    }
-                } else {
-                    inAccPeak = false
-                }
+        // ── Échantillonnage dans le tampon ────────────────────────────────────
+        if (nowMs - lastSampleMs >= SAMPLE_MS) {
+            lastSampleMs = nowMs
+            bufT.addLast(nowMs); bufX.addLast(emaX); bufY.addLast(emaY)
+            // Purge au-delà de la portée utile
+            val limite = nowMs - (windowAMs + gapMs + 5_000L)
+            while (bufT.isNotEmpty() && bufT.first() < limite) {
+                bufT.removeFirst(); bufX.removeFirst(); bufY.removeFirst()
             }
         }
+
+        // ── Évaluation 1×/s ───────────────────────────────────────────────────
+        if (nowMs - lastEvalMs < EVAL_MS) return
+        lastEvalMs = nowMs
+
+        val b = moyenne(nowMs - windowBMs, nowMs)
+        val a = moyenne(nowMs - gapMs - windowAMs, nowMs - gapMs)
+
+        val capCourant = Math.toDegrees(atan2(emaY, emaX).toDouble()).toFloat()
+
+        if (a == null || b == null) {
+            logger?.event("HDG cur=${fmt(capCourant)} diff=NA")
+            return
+        }
+
+        val diffDeg = ecart(a, b)
+        logger?.event("HDG cur=${fmt(capCourant)} diff=${fmt(diffDeg)}")
+
+        if (diffDeg <= TURN_ANGLE_DEG) return
+
+        val ecoule = nowMs - lastDetectionMs
+        val seuil  = minLapMs()
+
+        if (ecoule > maxLongueurMs) {
+            // Plus long que l'allure humaine la plus lente : ce n'est pas une
+            // longueur (nageur sorti du bassin, app oubliée pendant une marche).
+            // On ne compte rien, mais on REPART de cet instant : sans ça, tous
+            // les intervalles suivants dépasseraient aussi le maximum et le
+            // détecteur resterait figé pour le restant de la séance.
+            logger?.event("LAP_TROP_LONG dt=${ecoule / 1000}s max=${maxLongueurMs / 1000}s")
+            lastDetectionMs = nowMs
+            return
+        }
+
+        if (ecoule < seuil) {
+            // Trop court par rapport au rythme établi → faux top, ignoré.
+            // lastDetectionMs n'est PAS remis à jour : le vrai virage qui suivra
+            // reste mesuré depuis la dernière longueur confirmée.
+            logger?.event("LAP_REJET diff=${fmt(diffDeg)} dt=${ecoule / 1000}s seuil=${seuil / 1000}s")
+            return
+        }
+
+        logger?.event("LAP_TURN diff=${fmt(diffDeg)} dt=${ecoule / 1000}s seuil=${seuil / 1000}s")
+        Log.d(TAG, "🏊 VIRAGE ! écart=${fmt(diffDeg)}° après ${ecoule / 1000}s (seuil ${seuil / 1000}s)")
+
+        intervalles.addLast(ecoule)
+        while (intervalles.size > RYTHME_FENETRE) intervalles.removeFirst()
+
+        lastDetectionMs = nowMs
+        onLapDetected()
     }
 
     override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) = Unit
 
-    // ── Déclenchement virage ──────────────────────────────────────────────────
-    private fun triggerLap(nowMs: Long) {
-        lastDetectionMs = nowMs
-        vibrate()
-        onLapDetected()
+    // ── Moyenne circulaire sur une fenêtre ────────────────────────────────────
+    /** Retourne le cap moyen (radians) sur [t0, t1], ou null si trop dispersé */
+    private fun moyenne(t0: Long, t1: Long): Float? {
+        var sx = 0f; var sy = 0f; var n = 0
+        for (i in bufT.indices) {
+            val t = bufT.elementAt(i)
+            if (t in t0..t1) { sx += bufX.elementAt(i); sy += bufY.elementAt(i); n++ }
+        }
+        if (n < 3) return null
+        sx /= n; sy /= n
+        if (hypot(sx, sy) < MIN_RESULTANT) return null   // fenêtre à cheval sur un virage
+        return atan2(sy, sx)
     }
 
-    /** Vibration forte — 1 longue impulsion bien perceptible sous l'eau */
-    private fun vibrate() {
-        vibrator.vibrate(
-            VibrationEffect.createWaveform(
-                longArrayOf(0, 400, 100, 200),
-                intArrayOf(0, 255, 0, 255),
-                -1
+    /** Écart angulaire (degrés, 0..180) entre deux caps */
+    private fun ecart(a: Float, b: Float): Float =
+        abs(Math.toDegrees(atan2(sin(a - b), cos(a - b)).toDouble())).toFloat()
+
+    private fun fmt(v: Float): String = "%.1f".format(Locale.US, v)
+
+    /**
+     * À appeler lors d'un lap MANUEL pour éviter un double-comptage :
+     * réarme simplement le délai minimum.
+     */
+    fun notifyManualLap() {
+        lastDetectionMs = System.currentTimeMillis()
+        Log.d(TAG, "notifyManualLap — délai mini réarmé")
+    }
+
+    /**
+     * Vibration perceptible sous l'eau — pattern de jalonnement.
+     *   multiple de 10 → 1 long (800 ms) • multiple de 5 → 3 moyens
+     *   sinon          → 2 courts
+     */
+    fun vibrate(lapCount: Int) {
+        val effect = when {
+            lapCount % 10 == 0 -> VibrationEffect.createWaveform(
+                longArrayOf(0, 800), intArrayOf(0, 255), -1
             )
-        )
+            lapCount % 5 == 0 -> VibrationEffect.createWaveform(
+                longArrayOf(0, 250, 120, 250, 120, 250),
+                intArrayOf(0, 255, 0, 255, 0, 255), -1
+            )
+            else -> VibrationEffect.createWaveform(
+                longArrayOf(0, 200, 100, 200), intArrayOf(0, 255, 0, 255), -1
+            )
+        }
+        vibrator.vibrate(effect)
     }
 
     // ── Cycle de vie ──────────────────────────────────────────────────────────
+    private fun reinit(nowMs: Long) {
+        hasEma       = false
+        bufT.clear(); bufX.clear(); bufY.clear()
+        lastSensorMs = nowMs
+        lastSampleMs = 0L
+        lastEvalMs   = 0L
+    }
+
     fun start() {
-        if (!isAvailable) {
-            Log.w(TAG, "Capteur linéaire non disponible")
-            return
-        }
+        if (!isAvailable) { Log.w(TAG, "Rotation vector non disponible"); return }
+        val nowMs = System.currentTimeMillis()
         isActive        = true
-        inAccPeak       = false
-        lastRotationMs  = 0L
-        lastDetectionMs = System.currentTimeMillis()
-
-        sensorManager.registerListener(this, linearAccSensor, SensorManager.SENSOR_DELAY_GAME)
-        gyroSensor?.let {
-            sensorManager.registerListener(this, it, SensorManager.SENSOR_DELAY_GAME)
-        }
-
-        Log.d(TAG, "Démarré — minLap=${minLapMs/1000}s | rot>${ROTATION_THRESHOLD}rad/s | push>${PUSH_THRESHOLD}m/s²")
+        lastDetectionMs = nowMs
+        intervalles.clear()
+        reinit(nowMs)
+        sensorManager.registerListener(this, rotationSensor, SensorManager.SENSOR_DELAY_UI)
+        Log.d(TAG, "Démarré — bassin ${poolMeters}m | fenêtres ${windowBMs / 1000}s/${windowAMs / 1000}s " +
+                   "écart ${gapMs / 1000}s | délai mini ${minLapInitialMs / 1000}s " +
+                   "(rythme appris ${medianeApprise / 1000}s) | plancher ${plancherMs / 1000}s | " +
+                   "longueur max ${maxLongueurMs / 1000}s")
     }
 
     fun pause() {
-        isActive       = false
-        lastRotationMs = 0L
-        inAccPeak      = false
-        handler.removeCallbacks(rotationExpireRunnable)
+        isActive = false
         Log.d(TAG, "Pause")
     }
 
+    /**
+     * Reprise après pause : le tampon de caps est vidé (il contient la direction
+     * d'AVANT la pause — pendant laquelle le nageur s'est retourné, sorti du
+     * bassin…). Sans ça, la comparaison des deux fenêtres voit un demi-tour
+     * fictif juste après la reprise : c'est ce qui a ajouté une longueur en fin
+     * de séance le 12/09/2026, 18 s après la reprise.
+     * Le rythme appris, lui, est conservé.
+     */
     fun resume() {
         if (!isAvailable) return
+        val nowMs = System.currentTimeMillis()
         isActive        = true
-        inAccPeak       = false
-        lastRotationMs  = 0L
-        lastDetectionMs = System.currentTimeMillis()
-        Log.d(TAG, "Reprise")
+        lastDetectionMs = nowMs
+        reinit(nowMs)
+        Log.d(TAG, "Reprise — tampon de caps vidé, rythme conservé")
     }
 
     fun stop() {
-        isActive       = false
-        inAccPeak      = false
-        lastRotationMs = 0L
-        handler.removeCallbacks(rotationExpireRunnable)
+        isActive = false
         sensorManager.unregisterListener(this)
         Log.d(TAG, "Arrêté")
     }

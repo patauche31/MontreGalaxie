@@ -39,7 +39,7 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
                 val vm: SessionViewModel = viewModel(
-                    factory = SessionViewModelFactory(db.sessionDao())
+                    factory = SessionViewModelFactory(db.sessionDao(), applicationContext)
                 )
                 PiscineTimerApp(vm)
             }
@@ -108,7 +108,7 @@ fun PiscineTimerApp(vm: SessionViewModel) {
             ) {
                 Column {
                     Text(
-                        text       = "🏊 PiscineTimer",
+                        text       = "🏊 Piscine Timer",
                         fontSize   = 28.sp,
                         fontWeight = FontWeight.Bold,
                         color      = Color(0xFF4FC3F7)

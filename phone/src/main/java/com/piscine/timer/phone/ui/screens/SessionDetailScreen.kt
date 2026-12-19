@@ -454,6 +454,6 @@ private fun buildShareText(session: SessionEntity, date: String, laps: List<Long
         if (best > 0) appendLine("🥇 Meilleure : ${formatMs(best)} (L${laps.indexOf(best) + 1})")
         if (avgStr > 0) appendLine("💪 ~$avgStr coups/long · SWOLF moy. $avgSwolf")
         appendLine()
-        appendLine("Via PiscineTimer 🏊‍♂️")
+        appendLine("Via Piscine Timer 🏊‍♂️")
     }.trimEnd()
 }

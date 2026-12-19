@@ -116,12 +116,12 @@ fun SettingsScreen(
                     checked         = debugLog,
                     onCheckedChange = { prefs.setDebugLogging(it) },
                     label = {
-                        Text("Log capteurs", fontSize = 14.sp,
+                        Text("Journal technique", fontSize = 14.sp,
                             color = MaterialTheme.colors.onSurface)
                     },
                     secondaryLabel = {
                         Text(
-                            text     = if (debugLog) "CSV → récup. ADB" else "Désactivé",
+                            text     = if (debugLog) "Actif — 5 séances gardées" else "Désactivé",
                             fontSize = 11.sp,
                             color    = if (debugLog) Teal200
                                        else MaterialTheme.colors.onSurface.copy(alpha = 0.5f)
