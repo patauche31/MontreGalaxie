@@ -176,6 +176,11 @@ class SwimTimerService : Service() {
                 // reparti de cet instant, le chrono de longueur doit suivre.
                 Log.d("SwimTimerService", "Virage hors allure → chrono de longueur réarmé")
                 app.sessionManager.rearmerChronoLongueur()
+            },
+            onCap = { cap ->
+                // Historique du cap : relu en fin de séance pour scinder une
+                // longueur qui en contient deux (virage manqué).
+                app.sessionManager.enregistrerCap(cap)
             }
         )
         lapDetector?.start()

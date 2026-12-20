@@ -4,6 +4,10 @@ import android.util.Log
 import com.piscine.timer.domain.model.LapData
 import com.piscine.timer.domain.model.PoolLength
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.hypot
+import kotlin.math.sin
 import com.piscine.timer.domain.model.SessionState
 import com.piscine.timer.domain.model.SwimSession
 import kotlinx.coroutines.CoroutineScope
@@ -56,6 +60,27 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
 
         /** Au-delà de ce multiple de la médiane, la dernière longueur est estimée */
         const val FACTEUR_LONGUEUR_FINALE = 1.3
+
+        // ── Scission d'une longueur double (virage manqué) ────────────────────
+        /** Au-delà de ce multiple de la médiane, une longueur est examinée */
+        const val FACTEUR_SCISSION = 1.6
+        /** Écart au cap de départ au-delà duquel on est « en sens opposé » */
+        const val ANGLE_OPPOSE_DEG = 120f
+        /** …et en deçà duquel on est encore « dans le sens de départ » */
+        const val ANGLE_SENS_DEPART_DEG = 60f
+        /** Durée minimale en sens opposé pour conclure à un virage manqué */
+        const val DUREE_OPPOSE_MS = 15_000L
+        /** Le cap de référence est pris sur [début + 6 s, début + 16 s] */
+        const val REF_RETARD_MS = 6_000L
+        const val REF_DUREE_MS  = 10_000L
+        /** En deçà, la direction de départ est trop dispersée pour servir */
+        const val REF_RESULTANTE_MIN = 0.5f
+        /** Fin d'intervalle ignorée : le cap y bascule déjà vers le virage suivant */
+        const val QUEUE_MS = 2_000L
+        /** Chaque morceau doit valoir au moins cette fraction de la médiane */
+        const val FRACTION_MORCEAU_MIN = 0.5
+        /** Plafond de l'historique de cap (1 point/s) */
+        const val HISTORIQUE_CAP_MAX = 7_200
     }
 
     /** Temps médian d'une longueur sur la séance en cours, 0 si inconnu */
@@ -119,6 +144,27 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
     // Timestamp du début de la longueur en cours
     private var lapStartElapsed = 0L
 
+    /** Historique grossier du cap (1 point/s), base de la passe de scission */
+    private val histCapT   = ArrayList<Long>()
+    private val histCapDeg = ArrayList<Float>()
+
+    /**
+     * Alimenté 1×/s par `LapDetector`. Horodaté avec le chrono de la SÉANCE,
+     * pour que l'historique et les bornes de longueurs partagent la même base
+     * de temps — aucune conversion n'est alors nécessaire.
+     *
+     * Rien n'est enregistré hors RUNNING : pendant une pause `computeElapsed()`
+     * continue de croître alors que le détecteur, lui, reste actif (il doit
+     * pouvoir déclencher la reprise automatique sur virage).
+     */
+    @Synchronized
+    fun enregistrerCap(capDeg: Float) {
+        if (_session.value.state != SessionState.RUNNING) return
+        if (histCapT.size >= HISTORIQUE_CAP_MAX) return
+        histCapT.add(computeElapsed())
+        histCapDeg.add(capDeg)
+    }
+
     // ── Actions publiques ────────────────────────────────────────────────────
 
     /** Démarre une nouvelle session */
@@ -132,6 +178,7 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
         }
         elapsedBeforePause = 0L
         lapStartElapsed = 0L
+        histCapT.clear(); histCapDeg.clear()
         runStartTimestamp = System.currentTimeMillis()
         sensorLogger?.start()
         startTicker()
@@ -220,6 +267,11 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
     /** Termine la session (bouton bas) */
     fun finish() {
         timerJob?.cancel()
+        // AVANT recordFinalLap : la passe de scission ne doit voir que les
+        // longueurs issues du détecteur. La dernière, ajoutée à l'arrêt, peut
+        // englober une longue immobilité au bord (journal du 08/12/2026 :
+        // 120 s d'inactivité) et n'a rien à faire dans cette analyse.
+        scinderLongueursDoublees()
         recordFinalLap()
         consoliderLongueurs()
         sensorLogger?.event("FINISH laps=${_session.value.lapCount}")
@@ -279,6 +331,149 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
     }
 
     /**
+     * Scinde une longueur qui en contient deux, faute d'avoir vu le virage.
+     *
+     * ══ Pourquoi une passe RÉTROSPECTIVE et non un seuil plus permissif ══════
+     * Le 19/12/2026 (16 h 41) un vrai virage n'a produit qu'un écart de 96,6°
+     * pour un seuil de 100° : le demi-tour s'était étalé sur ~40 s, le nageur
+     * ayant soufflé au mur, donc les deux fenêtres de comparaison n'ont jamais
+     * été simultanément sur des directions opposées. 30 longueurs nagées, 29
+     * comptées.
+     *
+     * Abaisser le seuil ne marche pas : 66 variantes rejouées sur les journaux
+     * archivés (angle 70-95°, maintien 5-25 s) échouent toutes, parce qu'un
+     * écart modéré mais soutenu est AUSSI ce que produit un nageur arrêté — les
+     * 120 s d'immobilité du 08/12 contiennent des épisodes de 16,7 s au-dessus
+     * de 75°. Impossible de séparer les deux sur l'épisode lui-même.
+     *
+     * Ce qui les sépare, c'est la SUITE : après un vrai virage le nageur
+     * repart et tient la direction opposée toute une longueur ; au repos,
+     * jamais. Mesuré sur les quatre journaux :
+     *
+     *   longueur double du 19/12 ......... 30,0 s en sens opposé
+     *   toutes les autres longueurs ...... ≤ 5,1 s
+     *   120 s d'immobilité du 08/12 ......  0,0 s
+     *
+     * Le seuil de 15 s laisse donc un facteur 2 en dessous et 3 au-dessus.
+     *
+     * ⚠️ Cette passe corrige l'ENREGISTREMENT, pas le retour en séance : la
+     * vibration du virage manqué, elle, n'a pas eu lieu et n'aura pas lieu.
+     */
+    private fun scinderLongueursDoublees() {
+        val laps = _session.value.laps
+        if (laps.size < 4 || histCapT.size < 30) return
+        val mediane = laps.map { it.lapTimeMs }.medianeBasse()
+        if (mediane <= 0L) return
+        val morceauMin = (FRACTION_MORCEAU_MIN * mediane).toLong()
+
+        val resultat = mutableListOf<LapData>()
+        var scissions = 0
+        for (lap in laps) {
+            val fin   = lap.totalTimeMs
+            val debut = fin - lap.lapTimeMs
+            val coupe =
+                if (lap.lapTimeMs > FACTEUR_SCISSION * mediane)
+                    pointDeScission(debut, fin, morceauMin)
+                else null
+
+            if (coupe == null) {
+                resultat += lap.copy(lapNumber = resultat.size + 1)
+            } else {
+                sensorLogger?.event(
+                    "SCISSION brut=${lap.lapTimeMs}ms -> ${coupe - debut}ms + ${fin - coupe}ms"
+                )
+                resultat += LapData(
+                    lapNumber = resultat.size + 1,
+                    lapTimeMs = coupe - debut, totalTimeMs = coupe, strokeCount = 0
+                )
+                resultat += LapData(
+                    lapNumber = resultat.size + 1,
+                    lapTimeMs = fin - coupe, totalTimeMs = fin, strokeCount = 0
+                )
+                scissions++
+            }
+        }
+
+        if (scissions > 0) {
+            Log.d("SessionManager", "Scission : ${laps.size} → ${resultat.size} longueurs")
+            _session.update { it.copy(laps = resultat) }
+        }
+    }
+
+    /**
+     * Instant où placer la coupe dans [debut, fin], ou null si rien ne prouve
+     * qu'un virage a été manqué.
+     *
+     * La référence est LOCALE — le cap moyen du début de l'intervalle — et non
+     * un axe de bassin global : un axe estimé sur une séance courte n'a aucun
+     * sens (journal du 08/12 : axe calculé à −88°, soit perpendiculaire au
+     * bassin). Les 6 premières secondes sont ignorées, le cap y sortant encore
+     * du virage précédent.
+     */
+    private fun pointDeScission(debut: Long, fin: Long, morceauMin: Long): Long? {
+        val refCaps = capsEntre(debut + REF_RETARD_MS, debut + REF_RETARD_MS + REF_DUREE_MS)
+        if (refCaps.size < 5) return null
+        val (ref, resultante) = moyenneCirculaire(refCaps)
+        if (resultante < REF_RESULTANTE_MIN) return null
+
+        // Première plage SOUTENUE en sens opposé
+        var plageDebut: Long? = null
+        var enCours: Long? = null
+        var prec = 0L
+        for (i in histCapT.indices) {
+            val t = histCapT[i]
+            if (t < debut + REF_RETARD_MS || t > fin - QUEUE_MS) continue
+            val oppose = ecartDeg(histCapDeg[i], ref) > ANGLE_OPPOSE_DEG
+            if (oppose && enCours == null) enCours = t
+            if (!oppose && enCours != null) {
+                if (prec - enCours!! >= DUREE_OPPOSE_MS) { plageDebut = enCours; break }
+                enCours = null
+            }
+            prec = t
+        }
+        if (plageDebut == null && enCours != null && prec - enCours!! >= DUREE_OPPOSE_MS) {
+            plageDebut = enCours
+        }
+        val opposeDebut = plageDebut ?: return null
+
+        // Dernier instant encore dans le sens de départ, AVANT cette plage —
+        // et non sur tout l'intervalle, dont la fin est à nouveau dans le sens
+        // de départ une fois le second virage passé.
+        var dernierInitial: Long? = null
+        for (i in histCapT.indices) {
+            val t = histCapT[i]
+            if (t < debut || t >= opposeDebut) continue
+            if (ecartDeg(histCapDeg[i], ref) < ANGLE_SENS_DEPART_DEG) dernierInitial = t
+        }
+        val initialFin = dernierInitial ?: return null
+
+        val coupe = (initialFin + opposeDebut) / 2
+        // Deux morceaux implausibles = analyse douteuse, on ne touche à rien.
+        if (coupe - debut < morceauMin || fin - coupe < morceauMin) return null
+        return coupe
+    }
+
+    private fun capsEntre(t0: Long, t1: Long): List<Float> {
+        val out = mutableListOf<Float>()
+        for (i in histCapT.indices) if (histCapT[i] in t0..t1) out += histCapDeg[i]
+        return out
+    }
+
+    /** Moyenne circulaire (degrés) et longueur de résultante (0 à 1) */
+    private fun moyenneCirculaire(caps: List<Float>): Pair<Float, Float> {
+        var sx = 0.0; var sy = 0.0
+        caps.forEach { sx += cos(Math.toRadians(it.toDouble())); sy += sin(Math.toRadians(it.toDouble())) }
+        sx /= caps.size; sy /= caps.size
+        return Math.toDegrees(atan2(sy, sx)).toFloat() to hypot(sx, sy).toFloat()
+    }
+
+    /** Écart angulaire (degrés, 0..180) entre deux caps */
+    private fun ecartDeg(a: Float, b: Float): Float {
+        val d = Math.toRadians((a - b).toDouble())
+        return abs(Math.toDegrees(atan2(sin(d), cos(d)))).toFloat()
+    }
+
+    /**
      * Passe finale sur les longueurs, une fois toute la distribution connue.
      *
      * Une longueur nettement plus courte que la médiane, dont la somme avec sa
@@ -332,6 +527,7 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
         _currentLapMs.value = 0L
         elapsedBeforePause = 0L
         lapStartElapsed = 0L
+        histCapT.clear(); histCapDeg.clear()
     }
 
     fun clear() {
