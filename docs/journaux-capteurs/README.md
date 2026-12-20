@@ -103,6 +103,66 @@ Diagnostiqués sur `sensor_debug_20261219_163502.csv` :
 Les deux se recouvrent : chacune seule aurait suffi à sauver la longueur
 perdue. Corriger les deux évite à la fois le symptôme et le chronométrage faux.
 
+## Banc de rejeu
+
+[`rejeu.py`](rejeu.py) rejoue la machine à états du détecteur sur ces journaux.
+C'est possible parce que `HDG cur=... diff=...` est émis **une fois par seconde
+et AVANT tout test de seuil** : la série des écarts angulaires est donc
+complète, et `lastDetectionMs`, `intervalles` et `minLapMs()` s'en déduisent
+exactement. La série `diff(t)` ne dépend que du cap, jamais des détections —
+une règle différente peut donc être rejouée sur les mêmes données sans les
+fausser.
+
+**Validé le 20/12/2026** : avec la règle d'origine, il reproduit les trois
+séances à l'identique — 29, 28 et 2 virages, aux mêmes millisecondes, avec le
+même nombre de rejets. Toute recherche de réglage doit commencer par cette
+vérification, sinon aucune conclusion ne vaut.
+
+La médiane apprise au début de chaque séance n'est pas journalisée ; elle se
+retrouve en balayant jusqu'à reproduire les `seuil=` tracés (54,4 s pour le
+18/12, 57,5 s pour les deux du 19/12).
+
+## Pourquoi il n'y a pas de « second critère » (20/12/2026)
+
+Tentative de rattraper le virage de l'essai du 19/12 à 16 h 41 sans toucher au
+seuil dur de 100°, en acceptant un écart moindre s'il est **soutenu**.
+66 variantes rejouées : angle 70-95°, maintien 5-25 s, avec et sans
+conditionnement à un intervalle déjà anormalement long. **Toutes échouent.**
+
+Deux mesures l'expliquent.
+
+**1. Un vrai virage produit toujours un pic élevé.** Pic d'écart angulaire par
+épisode, sur les 57 virages confirmés des deux séances longues :
+
+| | virages | pic minimum |
+|---|---|---|
+| 18/12 | 29 | **123,1°** |
+| 19/12 16:41 | 28 | **115,8°** |
+
+Aucun ne descend sous 115°. L'épisode suspect du 19/12 (début 1 531,9 s) culmine
+à **96,6°** sur 29 s. Sur ce critère, il n'a pas la signature d'un demi-tour.
+
+**2. Un écart modéré mais soutenu est exactement ce que produit un nageur
+ARRÊTÉ.** Le journal du 08/12 contient 120 s d'inactivité (celles qui ont
+déclenché l'`AUTO_FINISH`), et pendant ces 120 s le bras produit des épisodes de
+**16,7 s et 15,7 s au-dessus de 75°**. Toute variante assez permissive pour
+rattraper l'épisode du 19/12 ajoute donc un virage à 159,0 s sur le 08/12 —
+en pleine fenêtre d'immobilité, donc faux de façon certaine.
+
+La variante la moins mauvaise (75°, soutenu 8 s) se déclenche **8 fois** sur les
+quatre journaux pour un seul virage voulu : 7 faux, dont 6 ne sont masqués que
+parce que `minLapMs` les absorbe. Et le virage rattrapé ne survit que parce que
+la détection est avancée de 8 s, ce qui fait passer l'intervalle suivant à
+47,7 s pour un seuil de rythme de 47 s — **0,7 s de marge**. Ce n'est pas un
+critère, c'est une coïncidence.
+
+⚠️ **Le compte réel de la séance du 19/12 à 16 h 41 n'est donc PAS établi.**
+Deux faits s'opposent : l'intervalle de 111,8 s vaut presque exactement 2× la
+médiane, signature classique du virage manqué ; mais l'épisode ne culmine qu'à
+96,6° là où les 57 virages confirmés dépassent tous 115°. Seul le compte du
+nageur peut trancher. Tant qu'il ne l'a pas donné, ne pas traiter cette séance
+comme un cas de virage manqué, et ne rien calibrer dessus.
+
 ## Méthode d'analyse réutilisable
 
 Deux contrôles suffisent à juger une séance sans rien savoir d'autre :
