@@ -56,6 +56,13 @@ class LapDetector(
     /** Temps médian par longueur appris lors des séances précédentes (0 si inconnu) */
     private val medianeApprise: Long = 0L,
     private val onLapDetected: () -> Unit,
+    /**
+     * Appelé quand un demi-tour est écarté pour cause de durée hors allure
+     * humaine (LAP_TROP_LONG). Le détecteur repart de cet instant ; l'appelant
+     * doit en faire autant avec SON chrono de longueur, sinon tout le temps
+     * écarté est reversé sur la longueur suivante.
+     */
+    private val onLapTooLong: () -> Unit = {},
     private val logger: SensorLogger? = null
 ) : SensorEventListener {
 
@@ -156,8 +163,7 @@ class LapDetector(
      */
     private fun minLapMs(): Long {
         if (intervalles.size < RYTHME_MIN_LONGUEURS) return minLapInitialMs
-        val tries = intervalles.sorted()
-        val mediane = tries[tries.size / 2]
+        val mediane = intervalles.toList().medianeBasse()
         return maxOf(plancherMs, (FRACTION_RYTHME * mediane).toLong())
     }
 
@@ -267,6 +273,12 @@ class LapDetector(
             // détecteur resterait figé pour le restant de la séance.
             logger?.event("LAP_TROP_LONG dt=${ecoule / 1000}s max=${maxLongueurMs / 1000}s")
             lastDetectionMs = nowMs
+            // Le chrono de longueur de SessionManager doit repartir d'ici LUI AUSSI.
+            // Sans ça le temps écarté n'est pas perdu : il est reversé sur la
+            // longueur suivante (essai du 19/12/2026 16 h 35 — séance lancée
+            // 2 min 50 avant le premier virage, 1ʳᵉ longueur enregistrée à
+            // 227,2 s au lieu de 55,0 s, ce qui a ensuite faussé la médiane).
+            onLapTooLong()
             return
         }
 
