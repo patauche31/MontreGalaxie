@@ -9,10 +9,39 @@ import java.text.SimpleDateFormat
 import java.util.*
 
 /**
- * Enregistre les données brutes de l'accéléromètre dans un fichier CSV.
+ * Enregistre l'orientation brute de la montre dans un fichier CSV.
  *
  * Format CSV :
- *   elapsed_ms, ax, ay, az, magnitude, smoothed, event
+ *   elapsed_ms, cap_brut, tangage, roulis, event
+ *
+ * ## Pourquoi ces colonnes (20/12/2026)
+ *
+ * L'ancien format portait `ax, ay, az, magnitude, smoothed`, vestiges de la
+ * détection par accéléromètre abandonnée : ces cinq colonnes ne contenaient
+ * plus que des zéros depuis des mois.
+ *
+ * Elles sont remplacées par les trois angles que `getOrientation()` calcule
+ * déjà à chaque échantillon, et dont `LapDetector` ne lisait que le premier :
+ *
+ * - **cap_brut** : l'azimut AVANT le lissage EMA. Le journal ne gardait que
+ *   `capCourant`, c'est-à-dire la sortie du lissage — et d'un signal lissé on
+ *   peut lisser davantage, jamais moins. Rejouer hors ligne une autre valeur de
+ *   `TAU_S` était donc impossible, alors que c'est le seul moyen de chiffrer le
+ *   compromis entre le retard de détection (+5,7 s médian) et les faux virages.
+ * - **tangage** et **roulis** : l'orientation complète du poignet. Ils doivent
+ *   trancher l'origine des paliers où le cap stagne ~20 s à 70-105° du grand
+ *   axe du bassin, responsables du virage perdu le 19/12 et de trois détections
+ *   tardives le 20/12. Deux causes produisent la même trace d'azimut : le corps
+ *   réellement en travers, ou un balayage du bras dont la moyenne s'est
+ *   décalée. Le roulis les distingue — il décrit un cycle ample à chaque coup
+ *   de bras, et se fige si le nageur ne nage plus.
+ *
+ * Coût : aucun. Même capteur, même rappel, angles déjà calculés. ~1,3 Mo pour
+ * 30 min à 16 Hz, contre les 70 Mo d'un seul journal d'accéléromètre de 2026.
+ *
+ * ⚠️ Les journaux archivés avant cette date portent l'ancien en-tête. Tout
+ * analyseur doit repérer ses colonnes par leur NOM dans la première ligne, pas
+ * par leur position — c'est ce que fait `docs/journaux-capteurs/rejeu.py`.
  *
  * Récupération via ADB après la séance :
  *   adb -s 192.168.137.148:PORT shell run-as com.piscine.timer \
@@ -57,7 +86,7 @@ class SensorLogger(private val context: Context) {
             isActive = true
 
             // En-tête CSV
-            writer!!.write("elapsed_ms,ax,ay,az,magnitude,smoothed,event\n")
+            writer!!.write("elapsed_ms,cap_brut,tangage,roulis,event\n")
             writer!!.flush()
 
             Log.d(TAG, "Logger démarré → ${file!!.absolutePath}")
@@ -67,36 +96,44 @@ class SensorLogger(private val context: Context) {
     }
 
     /**
-     * Appelé à chaque événement capteur (~50Hz).
-     * [event] est vide en fonctionnement normal, ou un label au moment d'un événement.
+     * Une mesure d'orientation, appelée à chaque échantillon du capteur (~16 Hz
+     * avec SENSOR_DELAY_UI). Les trois angles sont en DEGRÉS.
+     *
+     * [event] est vide pour un simple échantillon, ou porte le label quand la
+     * mesure coïncide avec un événement (la ligne HDG émise 1×/s).
      */
-    fun log(ax: Float, ay: Float, az: Float, magnitude: Float, smoothed: Float, event: String = "") {
+    fun mesure(capBrutDeg: Float, tangageDeg: Float, roulisDeg: Float, event: String = "") {
         if (!isActive) return
         try {
             val elapsed = System.currentTimeMillis() - startMs
-            // Locale.US impératif : en locale FR, %.3f écrit "0,361" et casse le CSV
+            // Locale.US impératif : en locale FR, %.2f écrit "0,36" et casse le CSV
             writer!!.write(
                 "$elapsed," +
-                "${"%.3f".format(Locale.US, ax)}," +
-                "${"%.3f".format(Locale.US, ay)}," +
-                "${"%.3f".format(Locale.US, az)}," +
-                "${"%.3f".format(Locale.US, magnitude)}," +
-                "${"%.3f".format(Locale.US, smoothed)}," +
+                "${"%.2f".format(Locale.US, capBrutDeg)}," +
+                "${"%.2f".format(Locale.US, tangageDeg)}," +
+                "${"%.2f".format(Locale.US, roulisDeg)}," +
                 "$event\n"
             )
-            // Flush seulement sur les événements pour éviter ralentissement
+            // Flush seulement sur les événements, pour ne pas écrire 16×/s sur
+            // le stockage interne pendant toute la séance
             if (event.isNotEmpty()) writer!!.flush()
         } catch (e: Exception) {
             Log.e(TAG, "Erreur écriture log", e)
         }
     }
 
-    /** Marque un événement important dans le flux (LAP_AUTO, LAP_MANUAL, PAUSE, etc.) */
+    /**
+     * Marque un événement important dans le flux (LAP_TURN, PAUSE, SCISSION…).
+     *
+     * Les colonnes d'angles restent VIDES et non à zéro : zéro est un cap
+     * valide (plein nord), et l'ancien format écrivait des zéros que les
+     * analyseurs ont pris pour des mesures.
+     */
     fun event(label: String) {
         if (!isActive) return
         try {
             val elapsed = System.currentTimeMillis() - startMs
-            writer!!.write("$elapsed,0,0,0,0,0,$label\n")
+            writer!!.write("$elapsed,,,,$label\n")
             writer!!.flush()
             Log.d(TAG, "EVENT $label @ ${elapsed}ms")
         } catch (e: Exception) {

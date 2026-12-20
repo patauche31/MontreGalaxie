@@ -31,12 +31,55 @@ adb -s <montre> exec-out "run-as com.piscine.timer cat files/<nom>.csv" \
 
 ## Format
 
-Une ligne par événement, en-tête `elapsed_ms,ax,ay,az,magnitude,smoothed,event`.
+⚠️ **Deux formats coexistent.** Repérer les colonnes par leur **nom** dans la
+première ligne, jamais par leur position — c'est ce que fait `rejeu.py` via
+`csv.DictReader`, qui avale donc les deux sans modification.
+
+### Depuis le 20/12/2026
+
+En-tête `elapsed_ms,cap_brut,tangage,roulis,event`.
+
+Les trois angles sont en degrés et viennent de `getOrientation()`, qui les
+calculait déjà : `LapDetector` ne lisait que le premier et jetait les deux
+autres à la ligne suivante. Une ligne par échantillon du capteur (~18 Hz, livrés
+par rafales de 6), plus les lignes d'événement.
+
+| Colonne | Sens |
+|---|---|
+| `cap_brut` | l'azimut **avant** le lissage EMA |
+| `tangage` | inclinaison avant-arrière du poignet |
+| `roulis` | rotation du poignet autour de l'avant-bras |
+| `event` | vide sur un simple échantillon, sinon le label |
+
+Sur une ligne d'événement (`LAP_TURN`, `PAUSE`, `SCISSION`…) les trois colonnes
+d'angles sont **vides**, pas à zéro : zéro est un cap valide.
+
+Pourquoi ces colonnes :
+
+- **`cap_brut`** est la seule donnée qui permette de rejouer hors ligne une
+  autre valeur de `TAU_S`. L'ancien format ne gardait que `capCourant`,
+  c'est-à-dire la **sortie** du lissage — et d'un signal lissé on peut lisser
+  davantage, jamais moins. Voir `rejeu.lisse()`.
+- **`roulis`** doit trancher l'origine des paliers où le cap stagne ~20 s à
+  70-105° du grand axe (virage perdu le 19/12, trois détections tardives le
+  20/12). Corps réellement en travers, ou balayage du bras dont la moyenne s'est
+  décalée ? Les deux donnent la même trace d'azimut ; le roulis les sépare, car
+  il décrit un cycle ample à chaque coup de bras. Voir `rejeu.amplitude_roulis()`.
+
+Coût : nul. Même capteur, même rappel, angles déjà calculés. ~800 Ko pour 30 min,
+contre les 70 Mo d'un seul journal d'accéléromètre de 2026.
+
+### Jusqu'au 20/12/2026
+
+En-tête `elapsed_ms,ax,ay,az,magnitude,smoothed,event`.
 
 ⚠️ Les colonnes `ax,ay,az,magnitude,smoothed` valent **toujours 0** : ce sont des
 vestiges de la première approche par accéléromètre, abandonnée (1 299 pics en
 581 s — un métronome calé sur le cooldown, pas des virages). Toute l'information
-est dans `elapsed_ms` et `event`.
+est dans `elapsed_ms` et `event`. `charge_brut()` renvoie une liste vide sur ces
+journaux.
+
+### Commun aux deux
 
 `elapsed_ms` part du démarrage de la séance, pauses comprises.
 
