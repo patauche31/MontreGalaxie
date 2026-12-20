@@ -170,6 +170,12 @@ class SwimTimerService : Service() {
                     Log.d("SwimTimerService", "Virage auto ! longueur=$countAfter")
                     lapDetector?.vibrate(countAfter)
                 }
+            },
+            onLapTooLong = {
+                // Demi-tour écarté comme hors allure humaine : le détecteur est
+                // reparti de cet instant, le chrono de longueur doit suivre.
+                Log.d("SwimTimerService", "Virage hors allure → chrono de longueur réarmé")
+                app.sessionManager.rearmerChronoLongueur()
             }
         )
         lapDetector?.start()

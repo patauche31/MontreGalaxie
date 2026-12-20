@@ -48,7 +48,7 @@ object SessionFinisher {
         // Mémoriser le rythme pour calibrer la prochaine séance dans ce bassin.
         // 4 longueurs minimum : en dessous, la médiane n'est pas représentative.
         if (snap.lapCount >= 4) {
-            val mediane = snap.laps.map { it.lapTimeMs }.sorted()[snap.laps.size / 2]
+            val mediane = snap.laps.map { it.lapTimeMs }.medianeBasse()
             app.prefs.setMedianeLongueurMs(snap.effectivePoolMeters, mediane)
             Log.d("SessionFinisher", "Rythme appris : ${mediane / 1000}s par longueur " +
                                      "(bassin ${snap.effectivePoolMeters}m)")

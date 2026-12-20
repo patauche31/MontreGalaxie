@@ -62,8 +62,7 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
     private fun medianeLongueurMs(): Long {
         val laps = _session.value.laps
         if (laps.isEmpty()) return 0L
-        val tries = laps.map { it.lapTimeMs }.sorted()
-        return tries[tries.size / 2]
+        return laps.map { it.lapTimeMs }.medianeBasse()
     }
 
     /** Délai sans virage au-delà duquel la séance est considérée terminée */
@@ -167,6 +166,33 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
         _session.update { it.copy(laps = it.laps + newLap) }
     }
 
+    /**
+     * Fait repartir le chrono de la longueur en cours de MAINTENANT, sans rien
+     * enregistrer.
+     *
+     * Appelé quand LapDetector écarte un demi-tour dont la durée dépasse
+     * l'allure humaine la plus lente (LAP_TROP_LONG) : le détecteur repart de
+     * cet instant, et sans cet appel le chrono de longueur, lui, continuerait
+     * de courir depuis le début de la séance. Tout le temps écarté serait alors
+     * reversé sur la longueur suivante.
+     *
+     * Constaté le 19/12/2026 (essai de 16 h 35) : séance lancée 2 min 50 avant
+     * la mise à l'eau, 1ʳᵉ longueur enregistrée à 227,2 s pour 55,0 s nagées.
+     *
+     * Thread-safe : appelé depuis le thread capteur, comme recordLap().
+     */
+    @Synchronized
+    fun rearmerChronoLongueur() {
+        if (_session.value.state != SessionState.RUNNING) return
+        val elapsed = computeElapsed()
+        if (elapsed <= lapStartElapsed) return
+        sensorLogger?.event(
+            "CHRONO_REARME ecarte=${(elapsed - lapStartElapsed) / 1000}s"
+        )
+        lapStartElapsed = elapsed
+        _currentLapMs.value = 0L
+    }
+
     /** Pause / Reprise — debounce 2s pour éviter les faux appuis (eau sur écran) */
     fun togglePause() {
         val now = System.currentTimeMillis()
@@ -223,7 +249,7 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
         val lastLapMs = elapsed - lapStartElapsed
         if (lastLapMs <= 0L) return
 
-        val medianeMs = current.laps.map { it.lapTimeMs }.sorted()[current.laps.size / 2]
+        val medianeMs = current.laps.map { it.lapTimeMs }.medianeBasse()
         val seuilMs   = maxOf(20_000L, medianeMs / 2)
 
         if (lastLapMs < seuilMs) {
@@ -270,7 +296,7 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
         val laps = _session.value.laps
         if (laps.size < 4) return
 
-        val mediane = laps.map { it.lapTimeMs }.sorted()[laps.size / 2]
+        val mediane = laps.map { it.lapTimeMs }.medianeBasse()
         val resultat = mutableListOf<LapData>()
         var i = 0
         while (i < laps.size) {
