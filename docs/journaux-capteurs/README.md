@@ -1,7 +1,15 @@
-# Journaux de capteurs — corpus de réétalonnage
+# Journaux de capteurs — méthode et conclusions
 
-Journaux bruts produits par [`SensorLogger`](../../wear/src/main/java/com/piscine/timer/domain/SensorLogger.kt)
-sur la montre (SM-R920), extraits par ADB le 20/12/2026.
+Ce dossier documente le réétalonnage de la détection de virages à partir des
+journaux bruts produits par [`SensorLogger`](../../wear/src/main/java/com/piscine/timer/domain/SensorLogger.kt)
+sur la montre (SM-R920).
+
+> ⚠️ **Les journaux eux-mêmes ne sont pas dans ce dépôt.** Ce sont des données
+> d'activité personnelles — dates, heures et allure de séances réelles — et ce
+> dépôt est public. Ils sont conservés hors suivi git dans `journaux-locaux/`
+> à la racine du projet (couvert par `.gitignore`). Seules restent ici la
+> méthode, les mesures qui justifient les constantes du code, et le banc de
+> rejeu.
 
 ## Pourquoi cette archive existe
 
@@ -13,10 +21,12 @@ jusque-là ont été supprimés au démarrage de la séance suivante. Il ne rest
 que ce qui suit.
 
 **Toute séance utile doit donc être extraite de la montre avant que cinq
-nouvelles séances ne la chassent.** Extraction :
+nouvelles séances ne la chassent**, vers `journaux-locaux/` et non vers ce
+dossier-ci :
 
 ```
-adb -s <montre> exec-out "run-as com.piscine.timer cat files/<nom>.csv" > <nom>.csv
+adb -s <montre> exec-out "run-as com.piscine.timer cat files/<nom>.csv" \
+    > journaux-locaux/<nom>.csv
 ```
 
 ## Format
@@ -48,20 +58,23 @@ est dans `elapsed_ms` et `event`.
 | `CHRONO_REARME ecarte=<s>` | ajouté le 20/12/2026 : le chrono de longueur repart après un `LAP_TROP_LONG`. |
 | `CONSOLIDATION a -> b` | passe finale ayant refusionné des longueurs coupées en deux par un faux top. |
 
-## Contenu
+## Les quatre journaux de référence
 
-| Fichier | Date | Durée | Compté | Réel | Intérêt |
-|---|---|---|---|---|---|
-| `sensor_debug_20261208_144332.csv` | 08/12 14:43 | 3 min 07 | 2 | — | Seul exemple d'`AUTO_FINISH` et de `FINAL_ESTIME` (120,0 s ramenés à 67,0 s). |
-| `sensor_debug_20261218_155907.csv` | 18/12 15:59 | 28 min 56 | **30** | **30** | **Séance de référence** : comptage parfait, confirmé par le nageur. |
-| `sensor_debug_20261219_080120.csv` | 19/12 08:01 | 26 s | 0 | 0 | Essai à sec du bouton du bas après l'ajout de l'écran d'explication. |
-| `sensor_debug_20261219_080331.csv` | 19/12 08:03 | 31 s | 0 | 0 | Idem. |
-| `sensor_debug_20261219_163502.csv` | 19/12 16:35 | 5 min 41 | 2 | **3** | Les deux défauts corrigés le 20/12 (voir plus bas). |
-| `sensor_debug_20261219_164116.csv` | 19/12 16:41 | 28 min 08 | 29 | **30** | **Le seul virage manqué documenté**, compte confirmé par le nageur. Écart culminant à 96,6° pour un seuil de 100°. |
+Conservés hors dépôt (voir l'avertissement en tête). Les noms sont ceux que
+`SensorLogger` produit sur la montre, pour que la correspondance reste directe.
 
-« Réel » = nombre de longueurs réellement nagées. Les deux séances longues
-(18/12 et 19/12 16:41) sont **confirmées par le nageur** ; celle de 16 h 35 est
-établie par segmentation du cap (méthode ci-dessous).
+| Fichier | Ce qu'il sert à démontrer |
+|---|---|
+| `sensor_debug_20261208_144332.csv` | Seul exemple d'`AUTO_FINISH` et de `FINAL_ESTIME`. **Contient une longue plage d'immobilité** : c'est le contre-exemple indispensable, celui qui invalide tout assouplissement du seuil angulaire. |
+| `sensor_debug_20261218_155907.csv` | **Séance de référence** : comptage parfait, confirmé par le nageur. Toute modification du détecteur doit la laisser intacte. |
+| `sensor_debug_20261219_080120.csv` | Essai à sec du bouton du bas, aucune longueur. |
+| `sensor_debug_20261219_080331.csv` | Idem. |
+| `sensor_debug_20261219_163502.csv` | Les deux défauts corrigés le 20/12 : chrono non réarmé sur `LAP_TROP_LONG`, et fausse médiane sur nombre pair. |
+| `sensor_debug_20261219_164116.csv` | **Le seul virage manqué documenté**, compte confirmé par le nageur. Écart culminant à 96,6° pour un seuil de 100°. |
+
+Les comptes réels des deux séances longues sont **confirmés par le nageur** ;
+celui de la séance courte du 19/12 est établi par segmentation du cap (méthode
+plus bas).
 
 ## Ce que ce corpus a servi à établir
 
@@ -106,7 +119,8 @@ perdue. Corriger les deux évite à la fois le symptôme et le chronométrage fa
 
 ## Banc de rejeu
 
-[`rejeu.py`](rejeu.py) rejoue la machine à états du détecteur sur ces journaux.
+[`rejeu.py`](rejeu.py) rejoue la machine à états du détecteur sur ces journaux
+(à lancer depuis `journaux-locaux/`, où ils sont conservés).
 C'est possible parce que `HDG cur=... diff=...` est émis **une fois par seconde
 et AVANT tout test de seuil** : la série des écarts angulaires est donc
 complète, et `lastDetectionMs`, `intervalles` et `minLapMs()` s'en déduisent

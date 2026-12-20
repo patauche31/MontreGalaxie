@@ -34,3 +34,8 @@ google-services.json
 
 # Android Profiling
 *.hprof
+
+# Journaux de capteurs — données d'activité personnelles, dépôt public
+# (motif ancré : « captures/ » non ancré avait déjà avalé des fichiers par
+#  surprise en décembre 2026)
+/journaux-locaux/
