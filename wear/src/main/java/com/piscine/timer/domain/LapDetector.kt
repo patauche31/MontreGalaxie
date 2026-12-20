@@ -63,6 +63,12 @@ class LapDetector(
      * écarté est reversé sur la longueur suivante.
      */
     private val onLapTooLong: () -> Unit = {},
+    /**
+     * Cap lissé courant, émis 1×/s. Alimente l'historique que `SessionManager`
+     * relit en fin de séance pour scinder une longueur double (virage manqué).
+     * Émis même quand l'écart n'est pas calculable : le cap, lui, est valide.
+     */
+    private val onCap: (Float) -> Unit = {},
     private val logger: SensorLogger? = null
 ) : SensorEventListener {
 
@@ -251,6 +257,7 @@ class LapDetector(
         val a = moyenne(nowMs - gapMs - windowAMs, nowMs - gapMs)
 
         val capCourant = Math.toDegrees(atan2(emaY, emaX).toDouble()).toFloat()
+        onCap(capCourant)
 
         if (a == null || b == null) {
             logger?.event("HDG cur=${fmt(capCourant)} diff=NA")

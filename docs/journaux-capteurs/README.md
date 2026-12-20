@@ -57,10 +57,11 @@ est dans `elapsed_ms` et `event`.
 | `sensor_debug_20261219_080120.csv` | 19/12 08:01 | 26 s | 0 | 0 | Essai à sec du bouton du bas après l'ajout de l'écran d'explication. |
 | `sensor_debug_20261219_080331.csv` | 19/12 08:03 | 31 s | 0 | 0 | Idem. |
 | `sensor_debug_20261219_163502.csv` | 19/12 16:35 | 5 min 41 | 2 | **3** | Les deux défauts corrigés le 20/12 (voir plus bas). |
-| `sensor_debug_20261219_164116.csv` | 19/12 16:41 | 28 min 08 | 29 | **30** | **Le seul virage manqué documenté.** Écart culminant à 97° pour un seuil de 100°. |
+| `sensor_debug_20261219_164116.csv` | 19/12 16:41 | 28 min 08 | 29 | **30** | **Le seul virage manqué documenté**, compte confirmé par le nageur. Écart culminant à 96,6° pour un seuil de 100°. |
 
-« Réel » = nombre de longueurs réellement nagées, établi par segmentation du cap
-(méthode ci-dessous) et, pour le 18/12, confirmé par le nageur.
+« Réel » = nombre de longueurs réellement nagées. Les deux séances longues
+(18/12 et 19/12 16:41) sont **confirmées par le nageur** ; celle de 16 h 35 est
+établie par segmentation du cap (méthode ci-dessous).
 
 ## Ce que ce corpus a servi à établir
 
@@ -122,46 +123,78 @@ La médiane apprise au début de chaque séance n'est pas journalisée ; elle se
 retrouve en balayant jusqu'à reproduire les `seuil=` tracés (54,4 s pour le
 18/12, 57,5 s pour les deux du 19/12).
 
-## Pourquoi il n'y a pas de « second critère » (20/12/2026)
+## Le virage manqué du 19/12 : ce qui ne marche pas, et ce qui marche
 
-Tentative de rattraper le virage de l'essai du 19/12 à 16 h 41 sans toucher au
-seuil dur de 100°, en acceptant un écart moindre s'il est **soutenu**.
-66 variantes rejouées : angle 70-95°, maintien 5-25 s, avec et sans
-conditionnement à un intervalle déjà anormalement long. **Toutes échouent.**
+**Le nageur a confirmé 30 longueurs** pour la séance du 19/12 à 16 h 41, dont
+29 comptées. Un vrai virage a donc bien produit un écart culminant à seulement
+**96,6°** pour un seuil de 100° — le demi-tour s'étant étalé sur ~40 s, le
+nageur ayant soufflé au mur, les deux fenêtres de comparaison (distantes de
+28 s) n'ont jamais été simultanément sur des directions opposées.
 
-Deux mesures l'expliquent.
+### Ce qui ne marche pas : relâcher le seuil angulaire
 
-**1. Un vrai virage produit toujours un pic élevé.** Pic d'écart angulaire par
-épisode, sur les 57 virages confirmés des deux séances longues :
+66 variantes rejouées — angle 70-95°, maintien 5-25 s, avec et sans
+conditionnement à un intervalle déjà anormalement long. **Toutes échouent**,
+pour une raison de fond : **un écart modéré mais soutenu est aussi ce que
+produit un nageur ARRÊTÉ.** Le journal du 08/12 contient 120 s d'inactivité
+(celles qui ont déclenché l'`AUTO_FINISH`) et, pendant ces 120 s, le bras
+produit des épisodes de **16,7 s et 15,7 s au-dessus de 75°**. Toute variante
+assez permissive pour rattraper le 19/12 ajoute donc un virage à 159,0 s sur le
+08/12, en pleine immobilité.
 
-| | virages | pic minimum |
-|---|---|---|
-| 18/12 | 29 | **123,1°** |
-| 19/12 16:41 | 28 | **115,8°** |
+La moins mauvaise (75°, soutenu 8 s) se déclenche **8 fois** sur les quatre
+journaux pour un seul virage voulu ; 6 des 7 faux ne sont masqués que parce que
+`minLapMs` les absorbe. Et le virage rattrapé ne survit que parce que la
+détection est avancée de 8 s, ce qui porte l'intervalle suivant à 47,7 s pour un
+seuil de rythme de 47 s — **0,7 s de marge**. Coïncidence, pas critère.
 
-Aucun ne descend sous 115°. L'épisode suspect du 19/12 (début 1 531,9 s) culmine
-à **96,6°** sur 29 s. Sur ce critère, il n'a pas la signature d'un demi-tour.
+À titre indicatif, le pic d'écart par épisode sur les 57 virages confirmés ne
+descend jamais sous 123,1° (18/12) ni 115,8° (19/12). Le virage manqué, à
+96,6°, est donc hors de cette famille : **l'amplitude seule ne peut pas le
+rattraper sans tout casser.**
 
-**2. Un écart modéré mais soutenu est exactement ce que produit un nageur
-ARRÊTÉ.** Le journal du 08/12 contient 120 s d'inactivité (celles qui ont
-déclenché l'`AUTO_FINISH`), et pendant ces 120 s le bras produit des épisodes de
-**16,7 s et 15,7 s au-dessus de 75°**. Toute variante assez permissive pour
-rattraper l'épisode du 19/12 ajoute donc un virage à 159,0 s sur le 08/12 —
-en pleine fenêtre d'immobilité, donc faux de façon certaine.
+### Ce qui marche : une passe rétrospective
 
-La variante la moins mauvaise (75°, soutenu 8 s) se déclenche **8 fois** sur les
-quatre journaux pour un seul virage voulu : 7 faux, dont 6 ne sont masqués que
-parce que `minLapMs` les absorbe. Et le virage rattrapé ne survit que parce que
-la détection est avancée de 8 s, ce qui fait passer l'intervalle suivant à
-47,7 s pour un seuil de rythme de 47 s — **0,7 s de marge**. Ce n'est pas un
-critère, c'est une coïncidence.
+Ce qui sépare un vrai demi-tour lent d'un repos au mur n'est pas l'épisode
+lui-même mais **sa suite** : après un virage, le nageur repart et tient la
+direction opposée toute une longueur ; au repos, jamais. Mesuré sur les quatre
+journaux, en prenant comme référence le cap moyen du début de l'intervalle :
 
-⚠️ **Le compte réel de la séance du 19/12 à 16 h 41 n'est donc PAS établi.**
-Deux faits s'opposent : l'intervalle de 111,8 s vaut presque exactement 2× la
-médiane, signature classique du virage manqué ; mais l'épisode ne culmine qu'à
-96,6° là où les 57 virages confirmés dépassent tous 115°. Seul le compte du
-nageur peut trancher. Tant qu'il ne l'a pas donné, ne pas traiter cette séance
-comme un cas de virage manqué, et ne rien calibrer dessus.
+| | sens opposé tenu |
+|---|---|
+| longueur double du 19/12 | **30,0 s** |
+| toutes les autres longueurs | ≤ 5,1 s |
+| 120 s d'immobilité du 08/12 | **0,0 s** |
+
+Facteur 6 de séparation, et zéro sur le cas qui avait tué le critère
+angulaire. D'où `SessionManager.scinderLongueursDoublees()` : une longueur
+dépassant 1,6× la médiane est scindée si le cap y tient le sens opposé
+**≥ 15 s** (facteur 2 de marge en dessous, 3 au-dessus). La coupe tombe au
+milieu de la transition, entre le dernier instant dans le sens de départ et le
+début de la plage opposée.
+
+Rejeu de l'algorithme tel qu'implémenté, avec ses constantes réelles :
+
+| séance | longueurs du détecteur | après scission | total enregistré | compte réel |
+|---|---|---|---|---|
+| 18/12 | 29 | 29 | **30** | 30 ✓ |
+| 19/12 16:41 | 28 | 29 (111,8 s → 64,1 + 47,7) | **30** | 30 ✓ |
+| 19/12 16:35 | 2 | 2 | **3** | 3 ✓ |
+| 08/12 | 1 | 1 | **2** | 2 ✓ |
+
+Les deux morceaux (64,1 s et 47,7 s) tombent dans la plage observée de la
+séance (43,5-65,2 s) et la consolidation ne les refusionne pas — 47,7 s dépasse
+le seuil de 0,8 × médiane.
+
+⚠️ La passe corrige l'**enregistrement**, pas le retour en séance : la
+vibration du virage manqué n'a pas eu lieu et n'aura pas lieu.
+
+⚠️ Elle n'a pu être rejouée que sur ces 4 journaux. Sur les 48 séances
+enregistrées d'au moins 4 longueurs, 7 (15 %) contiennent une longueur
+> 1,6 × médiane et seraient donc examinées — surtout de vieilles séances
+dégénérées de l'ère accéléromètre. Deux portent la même signature que le
+19/12 : 26/07 (105,7 s pour une médiane de 59,6 s) et 01/08 (104,5 s pour
+54,1 s). Leurs journaux ont été détruits par la purge, impossible de vérifier.
 
 ## Méthode d'analyse réutilisable
 
