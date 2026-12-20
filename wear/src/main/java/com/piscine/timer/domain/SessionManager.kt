@@ -61,6 +61,44 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
         /** Au-delà de ce multiple de la médiane, la dernière longueur est estimée */
         const val FACTEUR_LONGUEUR_FINALE = 1.3
 
+        /**
+         * PLANCHER du seuil, proportionnel au bassin : l'allure humaine la plus
+         * rapide, 0,4 s/m (25 m → 10 s, 50 m → 20 s). Même valeur que
+         * `plancherMs` de LapDetector.
+         *
+         * Un plancher fixe de 20 s aurait été faux en 25 m : un nageur rapide
+         * boucle une longueur en 20 s, et sa dernière longueur aurait été
+         * refusée. L'app vise les bassins de 25 et 50 m, pas une piscine privée
+         * de 12 m, donc ce plancher ne peut jamais descendre sous 10 s.
+         */
+        const val SECONDES_PAR_METRE_MIN = 0.4
+
+        /** Seuil au-delà duquel la longueur en cours serait comptée à l'arrêt */
+        fun seuilLongueurFinaleMs(session: SwimSession): Long {
+            val plancher = (session.effectivePoolMeters * SECONDES_PAR_METRE_MIN * 1000).toLong()
+            if (session.laps.isEmpty()) return plancher
+            return maxOf(plancher, session.laps.map { it.lapTimeMs }.medianeBasse() / 2)
+        }
+
+        /**
+         * Le compte de longueurs qu'on obtiendrait en arrêtant maintenant.
+         *
+         * Le dernier mur ne produit aucun virage — le nageur s'arrête au lieu
+         * de repartir — donc `lapCount` vaut une unité de moins que le nombre
+         * de longueurs nagées pendant toute la dernière longueur. L'écran
+         * annonçait 31 alors que la 32ᵉ était en cours, et il fallait arrêter
+         * la séance pour voir le vrai compte (constat du nageur, 20/12/2026).
+         *
+         * [recordFinalLap] et l'affichage passent tous deux par cette règle :
+         * l'écran ne peut donc pas annoncer un compte différent de celui qui
+         * sera enregistré.
+         */
+        fun compteSiArretMaintenant(session: SwimSession, currentLapMs: Long): Int {
+            if (session.laps.isEmpty() || currentLapMs <= 0L) return session.lapCount
+            val enCours = currentLapMs >= seuilLongueurFinaleMs(session)
+            return session.lapCount + if (enCours) 1 else 0
+        }
+
         // ── Scission d'une longueur double (virage manqué) ────────────────────
         /** Au-delà de ce multiple de la médiane, une longueur est examinée */
         const val FACTEUR_SCISSION = 1.6
@@ -168,12 +206,11 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
     // ── Actions publiques ────────────────────────────────────────────────────
 
     /** Démarre une nouvelle session */
-    fun start(poolLength: PoolLength = PoolLength.POOL_25, customMeters: Int = 33) {
+    fun start(poolLength: PoolLength = PoolLength.POOL_25) {
         _session.update {
             SwimSession(
-                poolLength       = poolLength,
-                customPoolMeters = customMeters,
-                state            = SessionState.RUNNING
+                poolLength = poolLength,
+                state      = SessionState.RUNNING
             )
         }
         elapsedBeforePause = 0L
@@ -302,8 +339,10 @@ class SessionManager(private val sensorLogger: SensorLogger? = null) {
         if (lastLapMs <= 0L) return
 
         val medianeMs = current.laps.map { it.lapTimeMs }.medianeBasse()
-        val seuilMs   = maxOf(20_000L, medianeMs / 2)
+        val seuilMs   = seuilLongueurFinaleMs(current)
 
+        // Même seuil que l'affichage : ce que l'écran montrait juste avant
+        // l'arrêt est ce qui est enregistré.
         if (lastLapMs < seuilMs) {
             sensorLogger?.event("FINAL_IGNORE t=${lastLapMs}ms seuil=${seuilMs}ms")
             return

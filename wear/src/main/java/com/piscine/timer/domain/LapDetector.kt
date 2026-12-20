@@ -51,8 +51,8 @@ import kotlin.math.sin
 class LapDetector(
     context: Context,
     poolLength: PoolLength,
-    /** Longueur réelle du bassin en mètres (33 m et autres bassins inclus) */
-    private val poolMeters: Int = if (poolLength == PoolLength.POOL_CUSTOM) 33 else poolLength.meters,
+    /** Longueur réelle du bassin en mètres */
+    private val poolMeters: Int = poolLength.meters,
     /** Temps médian par longueur appris lors des séances précédentes (0 si inconnu) */
     private val medianeApprise: Long = 0L,
     private val onLapDetected: () -> Unit,

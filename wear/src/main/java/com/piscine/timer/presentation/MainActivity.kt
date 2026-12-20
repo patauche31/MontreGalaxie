@@ -37,7 +37,6 @@ import com.piscine.timer.domain.StrokeCounter
 import com.piscine.timer.domain.model.PoolLength
 import com.piscine.timer.domain.model.SessionState
 import com.piscine.timer.presentation.screens.BoutonSetupScreen
-import com.piscine.timer.presentation.screens.CustomLengthScreen
 import com.piscine.timer.presentation.screens.HistoryScreen
 import com.piscine.timer.presentation.screens.ReadyScreen
 import com.piscine.timer.presentation.screens.SettingsScreen
@@ -75,7 +74,6 @@ object Routes {
     const val SWIMMING      = "swimming"
     const val SUMMARY       = "summary"
     const val SETTINGS      = "settings"
-    const val CUSTOM_LENGTH = "custom_length"
     const val HISTORY       = "history"
     const val BOUTON_SETUP  = "bouton_setup"
 }
@@ -319,7 +317,6 @@ class MainActivity : FragmentActivity(), AmbientModeSupport.AmbientCallbackProvi
                 val isAmbient    by _isAmbient.asStateFlow().collectAsState()
                 val ambientTick  by _ambientTick.asStateFlow().collectAsState()
 
-                var lastCustomMeters by remember { mutableStateOf(prefs.lastCustomMeters) }
 
                 // Verrouillage géré par SwimmingScreen (gestes tactiles bloqués en RUNNING)
                 // startLockTask() supprimé — bloquait le bouton HOME et empêchait de quitter
@@ -476,29 +473,12 @@ class MainActivity : FragmentActivity(), AmbientModeSupport.AmbientCallbackProvi
                                 sessionManager.start(PoolLength.POOL_50)
                                 navController.navigate(Routes.SWIMMING)
                             },
-                            onStartCustom = {
-                                navController.navigate(Routes.CUSTOM_LENGTH)
-                            },
                             onSettings    = {
                                 navController.navigate(Routes.SETTINGS)
                             },
                             onHistory     = {
                                 navController.navigate(Routes.HISTORY)
                             }
-                        )
-                    }
-
-                    // ── Longueur personnalisée ────────────────────────────────
-                    composable(Routes.CUSTOM_LENGTH) {
-                        CustomLengthScreen(
-                            initialMeters = lastCustomMeters,
-                            onStart = { meters ->
-                                lastCustomMeters = meters
-                                prefs.setLastCustomMeters(meters)
-                                sessionManager.start(PoolLength.POOL_CUSTOM, meters)
-                                navController.navigate(Routes.SWIMMING)
-                            },
-                            onBack = { navController.popBackStack() }
                         )
                     }
 
