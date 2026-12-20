@@ -14,6 +14,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.*
 import com.piscine.timer.domain.LapDetector
+import com.piscine.timer.domain.SessionManager.Companion.compteSiArretMaintenant
 import com.piscine.timer.domain.model.LapData
 import com.piscine.timer.domain.model.LapData.Companion.formatTime
 import com.piscine.timer.domain.model.SessionState
@@ -66,6 +67,7 @@ fun SwimmingScreen(
     val isPaused  = session.state == SessionState.PAUSED
     val isRunning = session.state == SessionState.RUNNING
     val lastLap: LapData? = session.laps.lastOrNull()
+    val compteAffiche = compteSiArretMaintenant(session, currentLapMs)
     Scaffold(
         timeText = { TimeText() },
         vignette = { Vignette(vignettePosition = VignettePosition.TopAndBottom) }
@@ -104,7 +106,7 @@ fun SwimmingScreen(
                         verticalAlignment     = Alignment.Bottom
                     ) {
                         Text(
-                            text       = "${session.lapCount}",
+                            text       = "$compteAffiche",
                             fontSize   = 44.sp,
                             fontWeight = FontWeight.Bold,
                             color      = Cyan300,
@@ -263,7 +265,7 @@ private fun AmbientSwimDisplay(
                 verticalAlignment     = Alignment.Bottom
             ) {
                 Text(
-                    text       = "${session.lapCount}",
+                    text       = "${compteSiArretMaintenant(session, currentLapMs)}",
                     fontSize   = 48.sp,
                     fontWeight = FontWeight.Light,   // fin = moins de pixels allumés
                     color      = Color.White,

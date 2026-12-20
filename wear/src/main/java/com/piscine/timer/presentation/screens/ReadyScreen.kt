@@ -5,23 +5,42 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material.*
 import com.piscine.timer.presentation.theme.Blue400
 import com.piscine.timer.presentation.theme.Cyan300
-import com.piscine.timer.presentation.theme.Teal200
 
 /**
- * Écran d'accueil — sélection longueur bassin + démarrage.
- * Bouton ⚙ bien visible en bas à droite pour les paramètres.
+ * Écran d'accueil — choix du bassin, qui démarre la séance.
+ *
+ * ## Pourquoi deux boutons et rien d'autre
+ *
+ * L'écran fait 225 × 225 dp (450 px à 320 dpi). L'ancienne version demandait
+ * 248 dp : marge haute 22 + titre et sous-titre 44 + trois boutons de 38 dp
+ * avec leurs écarts 124 + marge basse 58. Elle débordait donc de 23 dp, et le
+ * bouton « Autre… » était coupé en deux par le bas.
+ *
+ * Surtout, 38 dp font 5,6 mm — moins que le minimum de 48 dp de Wear OS, et
+ * bien moins que la pulpe d'un doigt mouillé. Le nageur signalait que la
+ * validation du bassin « passait difficilement » (20/12/2026).
+ *
+ * La ligne « Autre… » a été retirée à sa demande : l'app vise les bassins de
+ * 25 et 50 m. Les 43 dp récupérés, plus le titre et le sous-titre devenus
+ * redondants (les boutons portent déjà « 25 m » et « 50 m »), donnent deux
+ * cibles de 56 dp, soit 8,9 mm.
+ *
+ * ## Les boutons ronds du bas
+ *
+ * L'écran est rond : un élément tient s'il est à moins de 112,5 dp du centre.
+ * Les CompactButton de 48 dp avaient leur centre à 102,6 dp du centre, plus
+ * 24 dp de rayon = 126,6 : ils dépassaient de 14 dp et étaient rognés. Une
+ * marge de 32 dp ramène cette distance à 79,9 dp.
  */
 @Composable
 fun ReadyScreen(
     onStart25m: () -> Unit,
     onStart50m: () -> Unit,
-    onStartCustom: () -> Unit = {},
     onSettings: () -> Unit = {},
     onHistory: () -> Unit = {}
 ) {
@@ -31,62 +50,34 @@ fun ReadyScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 12.dp)
-                    // Le titre se superposait à l'heure affichée par le TimeText
-                    // du Scaffold (constaté le 19/12/2026 en préparant les
-                    // captures d'écran). On réserve la bande du haut.
-                    .padding(top = 22.dp, bottom = 58.dp),
+                    // 20 dp de côté : au bord haut du bouton 25 m, le cercle de
+                    // l'écran ne laisse que 181 dp de large.
+                    .padding(horizontal = 20.dp)
+                    // Haut : la bande du TimeText du Scaffold, que le titre
+                    // recouvrait (constaté le 19/12/2026 sur les captures).
+                    // Bas : la place des deux boutons ronds, marge comprise.
+                    .padding(top = 22.dp, bottom = 80.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.Center
             ) {
-                Text(
-                    text       = "🏊 PISCINE",
-                    fontSize   = 17.sp,
-                    fontWeight = FontWeight.Bold,
-                    color      = Blue400,
-                    textAlign  = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(2.dp))
-
-                Text(
-                    text      = "Choisir le bassin",
-                    fontSize  = 11.sp,
-                    color     = MaterialTheme.colors.onBackground.copy(alpha = 0.6f),
-                    textAlign = TextAlign.Center
-                )
-
-                Spacer(Modifier.height(8.dp))
-
-                // Bouton 25m
+                // Bouton 25 m
                 Button(
                     onClick  = onStart25m,
-                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
                     colors   = ButtonDefaults.buttonColors(backgroundColor = Blue400)
                 ) {
-                    Text("25 m", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("25 m", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
 
-                Spacer(Modifier.height(5.dp))
+                Spacer(Modifier.height(10.dp))
 
-                // Bouton 50m
+                // Bouton 50 m
                 Button(
                     onClick  = onStart50m,
-                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    modifier = Modifier.fillMaxWidth().height(56.dp),
                     colors   = ButtonDefaults.buttonColors(backgroundColor = Cyan300)
                 ) {
-                    Text("50 m", fontSize = 15.sp, fontWeight = FontWeight.Bold)
-                }
-
-                Spacer(Modifier.height(5.dp))
-
-                // Bouton longueur personnalisée
-                Button(
-                    onClick  = onStartCustom,
-                    modifier = Modifier.fillMaxWidth().height(38.dp),
-                    colors   = ButtonDefaults.buttonColors(backgroundColor = Teal200)
-                ) {
-                    Text("Autre…", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("50 m", fontSize = 20.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -96,7 +87,7 @@ fun ReadyScreen(
                 colors   = ButtonDefaults.buttonColors(backgroundColor = Cyan300),
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .padding(start = 18.dp, bottom = 14.dp)
+                    .padding(start = 32.dp, bottom = 32.dp)
                     .size(48.dp)
             ) {
                 Text("📋", fontSize = 16.sp)
@@ -108,7 +99,7 @@ fun ReadyScreen(
                 colors   = ButtonDefaults.buttonColors(backgroundColor = Blue400),
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .padding(end = 18.dp, bottom = 14.dp)
+                    .padding(end = 32.dp, bottom = 32.dp)
                     .size(48.dp)
             ) {
                 Text("⚙", fontSize = 18.sp)

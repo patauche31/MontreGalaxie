@@ -135,8 +135,7 @@ class SwimTimerService : Service() {
             try { PoolLength.valueOf(it) } catch (e: IllegalArgumentException) { null }
         } ?: return
 
-        val metres = if (poolMetersExtra > 0) poolMetersExtra
-                     else if (poolLength == PoolLength.POOL_CUSTOM) 33 else poolLength.meters
+        val metres = if (poolMetersExtra > 0) poolMetersExtra else poolLength.meters
         val medianeApprise = prefs.medianeLongueurMs(metres)
 
         lapDetector = LapDetector(

@@ -42,14 +42,6 @@ class PreferencesManager(context: Context) {
         _debugLogging.value = enabled
     }
 
-    // ── Dernière longueur personnalisée ──────────────────────────────────────
-    val lastCustomMeters: Int
-        get() = prefs.getInt(KEY_CUSTOM_METERS, 33)
-
-    fun setLastCustomMeters(meters: Int) {
-        prefs.edit().putInt(KEY_CUSTOM_METERS, meters).apply()
-    }
-
     // ── Rythme appris par taille de bassin ───────────────────────────────────
     /**
      * Temps médian par longueur mesuré aux séances précédentes, par bassin.
@@ -98,7 +90,6 @@ class PreferencesManager(context: Context) {
         private const val KEY_MEDIANE        = "mediane_longueur_"
         private const val KEY_VIBRATION      = "vibration_enabled"
         private const val KEY_AUTO_DETECT    = "auto_detect_enabled"
-        private const val KEY_CUSTOM_METERS  = "last_custom_meters"
         private const val KEY_DEBUG_LOG      = "debug_logging"
         private const val KEY_RESYNC_COMPLET = "resync_complet_fait"
     }
