@@ -227,6 +227,13 @@ class LapDetector(
         val x = cos(azimuth)
         val y = sin(azimuth)
 
+        // getOrientation() remplit les TROIS angles ; seul le premier servait à
+        // la détection et les deux autres étaient perdus ici même. Ils partent
+        // désormais au journal — voir l'en-tête de SensorLogger.
+        val capBrutDeg = Math.toDegrees(azimuth.toDouble()).toFloat()
+        val tangageDeg = Math.toDegrees(orientation[1].toDouble()).toFloat()
+        val roulisDeg  = Math.toDegrees(orientation[2].toDouble()).toFloat()
+
         // ── Lissage exponentiel ───────────────────────────────────────────────
         if (!hasEma) {
             emaX = x; emaY = y; hasEma = true
@@ -249,8 +256,18 @@ class LapDetector(
             }
         }
 
+        // ── Journal : l'échantillon BRUT, à la cadence du capteur ─────────────
+        // C'est la seule donnée qui permette de rejouer hors ligne une autre
+        // valeur de TAU_S : d'un signal lissé on peut lisser davantage, jamais
+        // moins. Les ticks d'évaluation sont exclus, la ligne HDG ci-dessous
+        // portant déjà les mêmes angles.
+        val evalue = nowMs - lastEvalMs >= EVAL_MS
+        if (!evalue) {
+            logger?.mesure(capBrutDeg, tangageDeg, roulisDeg)
+            return
+        }
+
         // ── Évaluation 1×/s ───────────────────────────────────────────────────
-        if (nowMs - lastEvalMs < EVAL_MS) return
         lastEvalMs = nowMs
 
         val b = moyenne(nowMs - windowBMs, nowMs)
@@ -260,12 +277,14 @@ class LapDetector(
         onCap(capCourant)
 
         if (a == null || b == null) {
-            logger?.event("HDG cur=${fmt(capCourant)} diff=NA")
+            logger?.mesure(capBrutDeg, tangageDeg, roulisDeg,
+                           "HDG cur=${fmt(capCourant)} diff=NA")
             return
         }
 
         val diffDeg = ecart(a, b)
-        logger?.event("HDG cur=${fmt(capCourant)} diff=${fmt(diffDeg)}")
+        logger?.mesure(capBrutDeg, tangageDeg, roulisDeg,
+                       "HDG cur=${fmt(capCourant)} diff=${fmt(diffDeg)}")
 
         if (diffDeg <= TURN_ANGLE_DEG) return
 

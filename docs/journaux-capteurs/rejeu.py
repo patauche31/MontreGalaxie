@@ -8,8 +8,20 @@ est reproductible exactement.
 
 La serie diff(t) ne depend QUE du cap, jamais des detections : on peut donc
 rejouer une regle differente sur les memes donnees sans la fausser.
+
+DEUX FORMATS DE JOURNAL coexistent. Les deux se lisent par csv.DictReader,
+donc par NOM de colonne, jamais par position :
+
+  jusqu'au 20/12/2026 : elapsed_ms,ax,ay,az,magnitude,smoothed,event
+                        (les cinq colonnes du milieu ne valent que 0 :
+                         vestiges de la detection par accelerometre)
+  depuis le 20/12/2026 : elapsed_ms,cap_brut,tangage,roulis,event
+
+Seul le format recent permet de rejouer une autre valeur de TAU_S : avant,
+le journal ne gardait que le cap DEJA lisse, et d'un signal lisse on peut
+lisser davantage mais jamais moins. Voir charge_brut() et lisse().
 """
-import csv, re
+import csv, re, math
 
 PLANCHER_S_PAR_M   = 0.4
 MAX_S_PAR_M        = 4.8
@@ -36,6 +48,61 @@ def charge(chemin):
         else:
             ev.append((t, e))
     return serie, ev
+
+
+def charge_brut(chemin):
+    """
+    Les echantillons d'orientation BRUTE, a la cadence du capteur (~16 Hz).
+
+    -> [(t, cap_brut, tangage, roulis)] en degres, liste VIDE sur un journal
+       d'avant le 20/12/2026 (ces colonnes n'y existent pas).
+    """
+    out = []
+    for r in csv.DictReader(open(chemin)):
+        if 'cap_brut' not in r or not (r['cap_brut'] or '').strip():
+            continue
+        out.append((int(r['elapsed_ms']),
+                    float(r['cap_brut']), float(r['tangage']), float(r['roulis'])))
+    return out
+
+
+def lisse(brut, tau_s):
+    """
+    Rejoue le lissage de LapDetector avec UNE AUTRE constante de temps.
+
+    Reproduit exactement onSensorChanged : cap -> vecteur unitaire, EMA sur
+    les deux composantes avec alpha = 1 - exp(-dt/tau), dt borne a [1 ms, 1 s].
+
+    -> [(t, cap_lisse_deg)]
+    """
+    out, ex, ey, prev = [], None, None, None
+    for t, cap, _, _ in brut:
+        x, y = math.cos(math.radians(cap)), math.sin(math.radians(cap))
+        if ex is None:
+            ex, ey = x, y
+        else:
+            dt = min(max(t - prev, 1), 1000) / 1000.0
+            a  = 1.0 - math.exp(-dt / tau_s)
+            ex += a * (x - ex)
+            ey += a * (y - ey)
+        prev = t
+        out.append((t, math.degrees(math.atan2(ey, ex))))
+    return out
+
+
+def amplitude_roulis(brut, t0, t1):
+    """
+    Etendue du roulis sur [t0, t1] en degres — le discriminant des paliers.
+
+    Un nageur en mouvement fait decrire au poignet un cycle ample a chaque
+    coup de bras ; un poignet immobile ou en glisse ne bouge pas. C'est ce
+    qui doit distinguer un corps reellement en travers d'un azimut moyen
+    decale par un changement de balayage du bras.
+    """
+    vals = [r for t, _, _, r in brut if t0 <= t <= t1]
+    if len(vals) < 2:
+        return None
+    return max(vals) - min(vals)
 
 
 def rejoue(serie, pool_m, mediane_apprise, regle=None, debut_ms=0):
