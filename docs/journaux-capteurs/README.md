@@ -90,7 +90,7 @@ journaux.
 | `HDG cur=<deg> diff=<deg>` | cap lissé courant, et écart entre la fenêtre des 6 dernières secondes et celle d'il y a 25-37 s. Émis 1×/s. `diff=NA` quand une fenêtre est trop dispersée pour conclure. |
 | `LAP_TURN diff=<deg> dt=<s> seuil=<s>` | virage retenu. `diff` est l'écart angulaire (seuil **100°**), `dt` le temps depuis le virage précédent, `seuil` le délai minimum exigé. |
 | `LAP_MANUAL #n t=<ms>` | longueur effectivement enregistrée par `SessionManager`. Suit chaque `LAP_TURN` à quelques ms. Le nom est trompeur : il couvre aussi les virages automatiques. |
-| `LAP_REJET` | écart angulaire franchi, mais trop tôt par rapport au rythme établi. Normal et abondant : la queue de chaque virage en produit 10 à 25. |
+| `LAP_REJET` | écart angulaire franchi, mais trop tôt par rapport au rythme établi. Jusqu'au 22/12/2026, la queue de chaque virage en produisait 10 à 25 ; depuis, le détecteur attend que l'écart repasse sous 100° avant de réévaluer, et ces rejets ont disparu. `rejeu.py` rejoue l'ancienne règle : mêmes virages quand le rythme est appris, mais davantage de rejets. Il ne reproduit pas une première séance. |
 | `LAP_TROP_LONG dt=<s> max=<s>` | écart franchi après plus de 4,8 s/m (25 m → 120 s). Rien n'est compté, les deux chronos repartent de cet instant. |
 | `PAUSE` / `RESUME` | appuis sur le bouton du bas. |
 | `AUTO_RESUME` | virage détecté pendant une pause → reprise automatique (pause accidentelle due à l'eau). |

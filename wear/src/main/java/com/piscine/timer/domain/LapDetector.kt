@@ -45,6 +45,18 @@ import kotlin.math.sin
  * 07/08 : 14 longueurs, bassin 25 m, ~56 s/longueur) → 14/14 et 10/10 sur les
  * deux autres, retard médian 4 s (~2 m) contre 9-10 s avec des fenêtres de 15 s.
  *
+ * ══ Première séance dans un bassin (corrigé le 22/12/2026) ════════════════
+ * Sans rythme appris, le délai mini vaut 15 s en 25 m, alors que l'écart reste
+ * au-dessus du seuil ~25 s après un virage : le MÊME demi-tour était recompté.
+ * En simulation, 12 longueurs à 40 s donnaient 23, et ce rythme faux était
+ * ensuite mémorisé. Deux protections :
+ *   1. après un virage compté, l'écart doit repasser sous le seuil avant qu'un
+ *      autre puisse l'être ([arme]) ;
+ *   2. sans rythme appris, les fenêtres démarrent courtes puis se calent sur le
+ *      rythme mesuré dès la 3ᵉ longueur.
+ * Avec un rythme déjà appris, les virages comptés sont les mêmes qu'avant ; seuls
+ * les LAP_REJET qui suivaient un virage compté disparaissent du journal.
+ *
  * ⚠️ Le dernier mur ne produit AUCUN virage : le nageur s'arrête au lieu de
  * repartir. La dernière longueur est comptée par SessionManager.finish().
  */
@@ -97,8 +109,13 @@ class LapDetector(
         private const val MIN_WINDOW_A_MS = 5_000L
         private const val MIN_GAP_MS      = 8_000L
 
-        /** Allure supposée tant qu'aucun rythme n'est connu : 2,2 s/m (25 m → 55 s) */
-        private const val SECONDES_PAR_METRE_DEFAUT = 2.2
+        /**
+         * Allure supposée tant qu'aucun rythme n'est connu : 1 s/m (25 m → 25 s).
+         * Rapide à dessein : des fenêtres courtes conviennent aussi à un nageur
+         * lent, alors que des fenêtres longues tombent en phase avec les
+         * longueurs d'un nageur rapide.
+         */
+        private const val SECONDES_PAR_METRE_DEFAUT = 1.0
 
         /** Écart de cap (degrés) au-delà duquel c'est un demi-tour */
         private const val TURN_ANGLE_DEG = 100f
@@ -134,14 +151,17 @@ class LapDetector(
      *   allure la plus rapide plausible : 2,0 m/s  → 0,5 s/m  (25 m en 12,5 s)
      *   allure la plus lente  plausible : 0,21 m/s → 4,8 s/m  (25 m en 120 s)
      */
-    /** Temps d'une longueur servant de référence pour dimensionner les fenêtres */
-    private val longueurEstimeeMs: Long =
+    /**
+     * Temps d'une longueur servant de référence pour dimensionner les fenêtres.
+     * Sans rythme appris, remplacé par le rythme mesuré dès la 3ᵉ longueur.
+     */
+    private var longueurEstimeeMs: Long =
         if (medianeApprise > 0L) medianeApprise
         else (poolMeters * SECONDES_PAR_METRE_DEFAUT * 1000).toLong()
 
-    private val windowBMs: Long = maxOf(MIN_WINDOW_B_MS, (FRACTION_WINDOW_B * longueurEstimeeMs).toLong())
-    private val windowAMs: Long = maxOf(MIN_WINDOW_A_MS, (FRACTION_WINDOW_A * longueurEstimeeMs).toLong())
-    private val gapMs: Long     = maxOf(MIN_GAP_MS,      (FRACTION_GAP      * longueurEstimeeMs).toLong())
+    private val windowBMs: Long get() = maxOf(MIN_WINDOW_B_MS, (FRACTION_WINDOW_B * longueurEstimeeMs).toLong())
+    private val windowAMs: Long get() = maxOf(MIN_WINDOW_A_MS, (FRACTION_WINDOW_A * longueurEstimeeMs).toLong())
+    private val gapMs: Long get() = maxOf(MIN_GAP_MS,      (FRACTION_GAP      * longueurEstimeeMs).toLong())
 
     private val plancherMs: Long     = (poolMeters * 0.4 * 1000).toLong()   // 25 m → 10 s
     private val maxLongueurMs: Long  = (poolMeters * 4.8 * 1000).toLong()   // 25 m → 120 s
@@ -175,6 +195,10 @@ class LapDetector(
 
     // ── État interne ──────────────────────────────────────────────────────────
     private var isActive        = false
+
+    /** Faux entre un virage compté et le retour de l'écart sous le seuil */
+    private var arme            = true
+
     private var lastDetectionMs = 0L
 
     /** Cap lissé (vecteur unitaire) */
@@ -250,7 +274,8 @@ class LapDetector(
             lastSampleMs = nowMs
             bufT.addLast(nowMs); bufX.addLast(emaX); bufY.addLast(emaY)
             // Purge au-delà de la portée utile
-            val limite = nowMs - (windowAMs + gapMs + 5_000L)
+            // (celle de l'allure la plus lente : les fenêtres peuvent s'agrandir)
+            val limite = nowMs - maxLongueurMs
             while (bufT.isNotEmpty() && bufT.first() < limite) {
                 bufT.removeFirst(); bufX.removeFirst(); bufY.removeFirst()
             }
@@ -286,7 +311,11 @@ class LapDetector(
         logger?.mesure(capBrutDeg, tangageDeg, roulisDeg,
                        "HDG cur=${fmt(capCourant)} diff=${fmt(diffDeg)}")
 
-        if (diffDeg <= TURN_ANGLE_DEG) return
+        if (diffDeg <= TURN_ANGLE_DEG) {
+            arme = true
+            return
+        }
+        if (!arme) return   // toujours le demi-tour déjà compté
 
         val ecoule = nowMs - lastDetectionMs
         val seuil  = minLapMs()
@@ -299,6 +328,7 @@ class LapDetector(
             // détecteur resterait figé pour le restant de la séance.
             logger?.event("LAP_TROP_LONG dt=${ecoule / 1000}s max=${maxLongueurMs / 1000}s")
             lastDetectionMs = nowMs
+            arme = false
             // Le chrono de longueur de SessionManager doit repartir d'ici LUI AUSSI.
             // Sans ça le temps écarté n'est pas perdu : il est reversé sur la
             // longueur suivante (essai du 19/12/2026 16 h 35 — séance lancée
@@ -321,8 +351,12 @@ class LapDetector(
 
         intervalles.addLast(ecoule)
         while (intervalles.size > RYTHME_FENETRE) intervalles.removeFirst()
+        if (medianeApprise <= 0L && intervalles.size >= RYTHME_MIN_LONGUEURS) {
+            longueurEstimeeMs = intervalles.toList().medianeBasse()
+        }
 
         lastDetectionMs = nowMs
+        arme = false
         onLapDetected()
     }
 
@@ -381,6 +415,7 @@ class LapDetector(
     // ── Cycle de vie ──────────────────────────────────────────────────────────
     private fun reinit(nowMs: Long) {
         hasEma       = false
+        arme         = true
         bufT.clear(); bufX.clear(); bufY.clear()
         lastSensorMs = nowMs
         lastSampleMs = 0L
