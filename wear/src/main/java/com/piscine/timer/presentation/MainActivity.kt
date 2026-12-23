@@ -335,13 +335,34 @@ class MainActivity : FragmentActivity(), AmbientModeSupport.AmbientCallbackProvi
                 }
 
                 // ── Écran allumé pendant toute la séance ──────────────────────
-                // Sans ça, la montre passe en "dream" ambient au bout de 60 s et
-                // le PREMIER appui bouton n'est plus qu'un réveil d'écran : il est
-                // consommé par le système et n'atteint jamais l'app (vérifié par
-                // logcat le 08/08/2026 — aucun événement touche côté app).
-                // Le mode ambient reste attaché en secours : si le système force
-                // malgré tout la mise en veille (eau sur l'écran, geste paume),
-                // on bascule en affichage assombri plutôt qu'en écran noir.
+                // Posé le 08/08/2026 : sans lui, le PREMIER appui bouton n'est
+                // qu'un réveil d'écran, consommé par le système, et n'atteint
+                // jamais l'app.
+                //
+                // ⚠️ Ce drapeau est un PIS-ALLER, pas un choix. Mesures du
+                // 23/12/2026 sur SM-R920 en Android 16 (R920XXS2DZG3) :
+                // le mode ambient ne fonctionne PLUS du tout sur cette montre.
+                // Le fragment AmbientModeSupport est bien greffé et son callback
+                // câblé, mais ses compteurs restent à zéro — enterAmbient: 0,
+                // updateAmbient: 0, exitAmbient: 0. À la mise en veille, le
+                // système démarre son propre rêve (DREAMING_DEFAULT, le cadran
+                // assombri), arrête l'activité et détruit sa surface.
+                // AmbientLifecycleObserver, le successeur, est tout aussi muet,
+                // y compris sur diffusion de test ENTER_AMBIENT. L'ancienne API
+                // s'attache sans erreur et n'est simplement jamais appelée.
+                //
+                // NE PAS réécrire ce commentaire en « le mode ambient reste
+                // attaché en secours » : c'est ce que disait la version
+                // précédente, et c'est faux. Il n'y a AUCUN repli. Quand le
+                // système force la veille — de l'eau sur un écran capacitif
+                // vaut une paume posée dessus — l'écran devient noir d'un coup.
+                // C'est ce qui est arrivé aux séances des 20 et 23/12.
+                // Retirer le drapeau n'y change rien et aggrave le reste :
+                // essayé le 23/12, l'écran noircit alors au bout de 60 s même
+                // au sec. Piste à instruire : Water lock de Samsung (désactive
+                // le tactile en nage), ou porter les données sur l'Ongoing
+                // Activity, qui est la voie officielle depuis que celle-ci est
+                // fermée.
                 LaunchedEffect(session.state) {
                     if (session.state == SessionState.RUNNING ||
                         session.state == SessionState.PAUSED) {
