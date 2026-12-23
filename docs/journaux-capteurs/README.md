@@ -60,11 +60,16 @@ Pourquoi ces colonnes :
   autre valeur de `TAU_S`. L'ancien format ne gardait que `capCourant`,
   c'est-à-dire la **sortie** du lissage — et d'un signal lissé on peut lisser
   davantage, jamais moins. Voir `rejeu.lisse()`.
-- **`roulis`** doit trancher l'origine des paliers où le cap stagne ~20 s à
-  70-105° du grand axe (virage perdu le 19/12, trois détections tardives le
-  20/12). Corps réellement en travers, ou balayage du bras dont la moyenne s'est
-  décalée ? Les deux donnent la même trace d'azimut ; le roulis les sépare, car
-  il décrit un cycle ample à chaque coup de bras. Voir `rejeu.amplitude_roulis()`.
+- **`tangage`** tranche l'origine des paliers où le cap stagne ~20 s à 70-105°
+  du grand axe (virage perdu le 19/12, trois détections tardives le 20/12).
+  Corps réellement en travers, ou balayage du bras dont la moyenne s'est
+  décalée ? Les deux donnent la même trace d'azimut ; la cadence de bras les
+  sépare. **Tranché le 23/12/2026** : pendant un palier de 12 s, cadence
+  normale (21-30 coups/min contre 22-25 de médiane) — le nageur nageait, le
+  palier est dans l'azimut et non dans son corps. Voir `rejeu.cadence_bras()`.
+- **`roulis`** se mesure sur `values[2]`, borné à ±180° et **soumis à
+  l'enroulement** : une étendue max−min y sature vers 360° et ne distingue plus
+  rien. C'est le tangage (`values[1]`, borné à ±90°) qu'il faut lire.
 
 Coût : nul. Même capteur, même rappel, angles déjà calculés. ~800 Ko pour 30 min,
 contre les 70 Mo d'un seul journal d'accéléromètre de 2026.
@@ -90,7 +95,7 @@ journaux.
 | `HDG cur=<deg> diff=<deg>` | cap lissé courant, et écart entre la fenêtre des 6 dernières secondes et celle d'il y a 25-37 s. Émis 1×/s. `diff=NA` quand une fenêtre est trop dispersée pour conclure. |
 | `LAP_TURN diff=<deg> dt=<s> seuil=<s>` | virage retenu. `diff` est l'écart angulaire (seuil **100°**), `dt` le temps depuis le virage précédent, `seuil` le délai minimum exigé. |
 | `LAP_MANUAL #n t=<ms>` | longueur effectivement enregistrée par `SessionManager`. Suit chaque `LAP_TURN` à quelques ms. Le nom est trompeur : il couvre aussi les virages automatiques. |
-| `LAP_REJET` | écart angulaire franchi, mais trop tôt par rapport au rythme établi. Jusqu'au 22/12/2026, la queue de chaque virage en produisait 10 à 25 ; depuis, le détecteur attend que l'écart repasse sous 100° avant de réévaluer, et ces rejets ont disparu. `rejeu.py` rejoue l'ancienne règle : mêmes virages quand le rythme est appris, mais davantage de rejets. Il ne reproduit pas une première séance. |
+| `LAP_REJET` | écart angulaire franchi, mais trop tôt par rapport au rythme établi. Jusqu'au 22/12/2026, la queue de chaque virage en produisait 10 à 25 ; depuis, le détecteur attend que l'écart repasse sous 100° avant de réévaluer, et ces rejets-là ont disparu (735 lignes en moins sur la séance du 23/12, aucun virage déplacé). Ceux qui restent sont de VRAIS virages un peu rapides, comptés 1 à 7 s trop tard ; le seuil est passé de 0,80 à 0,70 du rythme le 23/12 pour en supprimer la plupart. `rejeu.rejoue()` applique le verrou par défaut — `avec_arme=False` rejoue l'ancienne règle, utile avant le 22/12 et trompeur après. Il ne reproduit pas une première séance. |
 | `LAP_TROP_LONG dt=<s> max=<s>` | écart franchi après plus de 4,8 s/m (25 m → 120 s). Rien n'est compté, les deux chronos repartent de cet instant. |
 | `PAUSE` / `RESUME` | appuis sur le bouton du bas. |
 | `AUTO_RESUME` | virage détecté pendant une pause → reprise automatique (pause accidentelle due à l'eau). |

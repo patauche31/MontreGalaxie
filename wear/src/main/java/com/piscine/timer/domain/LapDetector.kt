@@ -138,8 +138,25 @@ class LapDetector(
         /** Nombre de longueurs retenues pour la médiane du rythme */
         private const val RYTHME_FENETRE = 5
 
-        /** Une longueur sous cette fraction de la médiane = faux top */
-        private const val FRACTION_RYTHME = 0.80
+        /**
+         * Une longueur sous cette fraction de la médiane = faux top.
+         *
+         * Abaissée de 0,80 à 0,70 le 23/12/2026. Depuis que [arme] existe, les
+         * faux tops que ce seuil écartait — la queue d'un virage déjà compté —
+         * n'arrivent plus jusqu'ici : il ne retenait donc plus que de VRAIS
+         * virages un peu rapides, comptés 1 à 7 s trop tard (séance du 23/12,
+         * 3 virages sur 31 ; la longueur se trouve gonflée et la suivante
+         * raccourcie d'autant).
+         *
+         * Rejoué sur les cinq journaux disponibles (18/12, 19/12, 20/12 ×2,
+         * 23/12 — comptes réels 29, 28, 31, 3, 31) :
+         *   0,80 → 29, 28, 31, 3, 31   (juste, mais 11 rejets le 23/12)
+         *   0,70 → 29, 28, 31, 3, 31   (juste, 4 rejets)
+         *   0,60 → 29, 30, 31, 4, 31   ✗ deux séances surcomptées
+         * 0,70 est donc le dernier palier sûr. Ne pas descendre plus bas sans
+         * rejouer de nouveau : c'est ici que le surcomptage réapparaît.
+         */
+        private const val FRACTION_RYTHME = 0.70
     }
 
     /**
@@ -169,8 +186,8 @@ class LapDetector(
     /**
      * Délai minimum tant que le rythme de la séance n'est pas connu.
      * S'appuie sur le rythme APPRIS aux séances précédentes : pour un nageur
-     * de loisir il vaudra ~44 s et écartera ses faux tops dès la 1ʳᵉ longueur ;
-     * pour un nageur rapide ~18 s et laissera passer ses vrais virages.
+     * de loisir il vaudra ~39 s et écartera ses faux tops dès la 1ʳᵉ longueur ;
+     * pour un nageur rapide ~16 s et laissera passer ses vrais virages.
      * À la toute première séance, valeur permissive (0,6 s/m, soit 15 s pour
      * 25 m) : mieux vaut un faux top que des longueurs jamais comptées.
      */
@@ -185,7 +202,8 @@ class LapDetector(
      * Délai minimum ADAPTÉ au rythme réel : une longueur nettement plus courte
      * que les précédentes est un faux top, le rythme d'un nageur étant régulier.
      * Validé hors ligne sur la séance du 13/09 : 34 longueurs comptées → 32, le
-     * compte réel.
+     * compte réel. Ce rôle est aujourd'hui tenu pour l'essentiel par [arme] ;
+     * voir [FRACTION_RYTHME] pour ce qui reste à la charge du seuil.
      */
     private fun minLapMs(): Long {
         if (intervalles.size < RYTHME_MIN_LONGUEURS) return minLapInitialMs

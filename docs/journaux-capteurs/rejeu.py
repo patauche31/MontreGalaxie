@@ -26,7 +26,7 @@ import csv, re, math
 PLANCHER_S_PAR_M   = 0.4
 MAX_S_PAR_M        = 4.8
 DEFAUT_S_PAR_M     = 0.6
-FRACTION_RYTHME    = 0.80
+FRACTION_RYTHME    = 0.70   # 0,80 jusqu'au 23/12/2026
 RYTHME_MIN         = 3
 RYTHME_FENETRE     = 5
 ANGLE              = 100.0
@@ -90,26 +90,51 @@ def lisse(brut, tau_s):
     return out
 
 
-def amplitude_roulis(brut, t0, t1):
+def cadence_bras(brut, t0, t1):
     """
-    Etendue du roulis sur [t0, t1] en degres — le discriminant des paliers.
+    Coups de bras par minute sur [t0, t1] — le discriminant des paliers.
 
     Un nageur en mouvement fait decrire au poignet un cycle ample a chaque
     coup de bras ; un poignet immobile ou en glisse ne bouge pas. C'est ce
-    qui doit distinguer un corps reellement en travers d'un azimut moyen
-    decale par un changement de balayage du bras.
+    qui distingue un corps reellement en travers d'un azimut moyen decale
+    par un changement de balayage du bras.
+
+    Se mesure sur le TANGAGE (values[1] de getOrientation), borne a +-90 deg
+    donc sans enroulement : on compte ses passages par sa propre mediane.
+
+    ATTENTION, le piege qui a coute l'ancienne version de cette fonction :
+    le ROULIS est values[2], borne a +-180 deg, et il S'ENROULE. Un max-min
+    dessus sature vers 360 des qu'un echantillon passe la discontinuite, et
+    rend donc le meme "mouvement maximal" partout — y compris sur un poignet
+    immobile. Ne jamais mesurer une dispersion lineaire sur le roulis.
+
+    Mesure du 23/12/2026, palier de 12 s a 678 s. Le resultat depend de la
+    fenetre, donc le lire sur plusieurs : de 8 a 20 s, le palier donne 21 a
+    30 coups/min contre 22 a 25 de mediane sur la seance. Cadence NORMALE,
+    jamais nulle : le nageur nageait, le palier est dans l'azimut et non
+    dans son corps. Ne pas conclure sur une seule fenetre — a 10 s elle
+    donnait 36 contre 24, un ecart qui ne survit pas au changement de
+    fenetre.
     """
-    vals = [r for t, _, _, r in brut if t0 <= t <= t1]
-    if len(vals) < 2:
+    v = [(t, p) for t, _, p, _ in brut if t0 <= t <= t1]
+    if len(v) < 20:
         return None
-    return max(vals) - min(vals)
+    m = sorted(p for _, p in v)[len(v) // 2]
+    croisements = sum(1 for i in range(1, len(v))
+                      if (v[i - 1][1] - m) * (v[i][1] - m) < 0)
+    return croisements / 2 / ((t1 - t0) / 60000)
 
 
-def rejoue(serie, pool_m, mediane_apprise, regle=None, debut_ms=0):
+def rejoue(serie, pool_m, mediane_apprise, regle=None, debut_ms=0, avec_arme=True):
     """
     regle(t, diff, hist, etat, ecoule, seuil) -> True pour declencher un virage sur un critere
     SUPPLEMENTAIRE (le seuil dur d'ANGLE est toujours applique avant).
     hist = serie des (t, diff) deja vus, etat = dict mutable libre.
+
+    `arme` reproduit le verrou pose le 22/12/2026 : apres un virage compte,
+    l'ecart doit repasser sous ANGLE avant qu'un autre puisse l'etre. Le
+    desactiver (avec_arme=False) rejoue l'ancienne regle — utile pour relire un
+    journal anterieur au 22/12, trompeur pour tout le reste.
 
     -> (virages [t], trop_longs [t], rejets [t])
     """
@@ -121,6 +146,7 @@ def rejoue(serie, pool_m, mediane_apprise, regle=None, debut_ms=0):
     derniere, intervalles = debut_ms, []
     virages, trop_longs, rejets = [], [], []
     hist, etat = [], {}
+    arme = True
 
     def seuil():
         if len(intervalles) < RYTHME_MIN:
@@ -133,6 +159,8 @@ def rejoue(serie, pool_m, mediane_apprise, regle=None, debut_ms=0):
             continue
 
         declenche = diff > ANGLE
+        if not declenche:
+            arme = True            # l'ecart est retombe : un nouveau virage est possible
         par_regle = False
         if not declenche and regle is not None:
             par_regle = regle(t, diff, hist, etat, t - derniere, seuil())
@@ -140,11 +168,14 @@ def rejoue(serie, pool_m, mediane_apprise, regle=None, debut_ms=0):
         hist.append((t, diff))
         if not declenche:
             continue
+        if avec_arme and not arme:
+            continue               # toujours le demi-tour deja compte
 
         ecoule = t - derniere
         if ecoule > maxi:
             trop_longs.append(t)
             derniere = t
+            arme = False
             etat.clear()
             continue
         if ecoule < seuil():
@@ -156,6 +187,7 @@ def rejoue(serie, pool_m, mediane_apprise, regle=None, debut_ms=0):
         if len(intervalles) > RYTHME_FENETRE:
             intervalles.pop(0)
         derniere = t
+        arme = False
         etat.clear()
 
     return virages, trop_longs, rejets
